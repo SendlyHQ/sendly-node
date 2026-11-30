@@ -79,6 +79,7 @@ import type {
   ResumeWorkspaceResult,
   AutoTopUpSettings,
   UpdateAutoTopUpOptions,
+  OptOutSharingSettings,
   BillingBreakdownOptions,
   BillingBreakdown,
   BulkProvisionWorkspace,
@@ -735,6 +736,31 @@ class SettingsSubResource {
     });
 
     return transformKeys<AutoTopUpSettings>(response);
+  }
+
+  /**
+   * Whether a STOP to one workspace blocks every workspace of the enterprise
+   */
+  async getOptOutSharing(): Promise<OptOutSharingSettings> {
+    const response = await this.http.request<unknown>({
+      method: "GET",
+      path: "/enterprise/settings/opt-outs",
+    });
+
+    return transformKeys<OptOutSharingSettings>(response);
+  }
+
+  /**
+   * Share opt-outs across every workspace of the enterprise, or stop sharing
+   */
+  async updateOptOutSharing(shareAcrossWorkspaces: boolean): Promise<OptOutSharingSettings> {
+    const response = await this.http.request<unknown>({
+      method: "PUT",
+      path: "/enterprise/settings/opt-outs",
+      body: { shareAcrossWorkspaces },
+    });
+
+    return transformKeys<OptOutSharingSettings>(response);
   }
 }
 

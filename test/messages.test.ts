@@ -505,6 +505,25 @@ describe("Messages Resource", () => {
         const url = fetchMock.mock.calls[0][0];
         expect(url).toContain("status=delivered");
       });
+
+      it("should list simulated messages when sandbox is true", async () => {
+        fetchMock.mockResolvedValue(mockFetchResponse(mockList));
+
+        await client.messages.list({ sandbox: true, status: "failed" });
+
+        const url = fetchMock.mock.calls[0][0];
+        expect(url).toContain("sandbox=true");
+        expect(url).toContain("status=failed");
+      });
+
+      it("should not send sandbox when it is not set", async () => {
+        fetchMock.mockResolvedValue(mockFetchResponse(mockList));
+
+        await client.messages.list();
+
+        const url = fetchMock.mock.calls[0][0];
+        expect(url).not.toContain("sandbox");
+      });
     });
 
     describe("Validation errors", () => {

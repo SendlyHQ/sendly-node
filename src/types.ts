@@ -842,7 +842,9 @@ export interface GroupMessageResponse {
   id: string;
 
   /**
-   * Delivery status ("sent" on a live send, "delivered" when simulated).
+   * Delivery status ("sent" on a live send, "delivered" when a test key
+   * simulated it, "failed" when a live key's send was simulated because the
+   * account cannot send yet).
    */
   status: MessageStatus;
 
@@ -980,7 +982,8 @@ export interface Message {
   simulated?: boolean;
 
   /**
-   * Why a live send was simulated
+   * Why a live send was simulated. Such a message is never sent: its status
+   * is "failed" and it fires message.failed, never message.delivered.
    */
   simulatedReason?: string;
 
@@ -1087,6 +1090,13 @@ export interface ListMessagesOptions {
    * Filter by message status
    */
   status?: MessageStatus;
+
+  /**
+   * With a live key, true lists simulated (sandbox) messages instead of live
+   * ones, including live-key sends that were simulated because the account
+   * cannot send yet. A test key always lists simulated messages.
+   */
+  sandbox?: boolean;
 }
 
 /**
@@ -3965,6 +3975,26 @@ export interface Contact {
   optedOut?: boolean;
 
   /**
+   * When the contact gave consent to be texted, as you recorded it
+   */
+  optedInAt?: string | null;
+
+  /**
+   * How the contact gave consent, as you recorded it
+   */
+  optedInMethod?: OptInMethod | (string & {}) | null;
+
+  /**
+   * Where consent was given, as you recorded it
+   */
+  optedInSource?: string | null;
+
+  /**
+   * When the contact opted out
+   */
+  optedOutAt?: string | null;
+
+  /**
    * Carrier-reported line type for this number. One of: `mobile`, `voip`,
    * `toll free`, `fixed line`, `fixed line or mobile`, `pager`, `voicemail`,
    * `shared cost`, `premium rate`, `uan`, `personal number`, `unknown`.
@@ -4055,6 +4085,17 @@ export interface BulkMarkValidResponse {
 }
 
 /**
+ * How a contact gave consent to be texted
+ */
+export type OptInMethod =
+  | "hosted_form"
+  | "csv_import"
+  | "api"
+  | "paper"
+  | "verbal"
+  | "web_form";
+
+/**
  * Request to create a contact
  */
 export interface CreateContactRequest {
@@ -4077,6 +4118,23 @@ export interface CreateContactRequest {
    * Custom metadata
    */
   metadata?: Record<string, any>;
+
+  /**
+   * When the contact gave consent to be texted, as an ISO 8601 date. It
+   * cannot be in the future. Stored apart from `metadata`.
+   */
+  optedInAt?: string | null;
+
+  /**
+   * How the contact gave consent
+   */
+  optedInMethod?: OptInMethod | null;
+
+  /**
+   * Where consent was given, up to 255 characters: the URL of the form,
+   * the lead vendor, the call recording id
+   */
+  optedInSource?: string | null;
 }
 
 /**
@@ -4097,6 +4155,23 @@ export interface UpdateContactRequest {
    * Custom metadata
    */
   metadata?: Record<string, any>;
+
+  /**
+   * When the contact gave consent to be texted, as an ISO 8601 date. It
+   * cannot be in the future. Stored apart from `metadata`.
+   */
+  optedInAt?: string | null;
+
+  /**
+   * How the contact gave consent
+   */
+  optedInMethod?: OptInMethod | null;
+
+  /**
+   * Where consent was given, up to 255 characters: the URL of the form,
+   * the lead vendor, the call recording id
+   */
+  optedInSource?: string | null;
 }
 
 /**
@@ -4774,6 +4849,19 @@ export interface UpdateAutoTopUpOptions {
   threshold: number;
   amount: number;
   sourceWorkspaceId?: string | null;
+}
+
+/**
+ * Whether opt-outs are shared across an enterprise's workspaces
+ */
+export interface OptOutSharingSettings {
+  /**
+   * True when a STOP to any workspace blocks every workspace from texting
+   * that number. A START lifts only the opt-out of the workspace that
+   * receives it. False (the default) keeps
+   * each workspace's opt-outs to itself.
+   */
+  shareAcrossWorkspaces: boolean;
 }
 
 export interface BillingBreakdownOptions {

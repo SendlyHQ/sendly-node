@@ -138,6 +138,9 @@ export class ContactsResource {
         name: request.name,
         email: request.email,
         metadata: request.metadata,
+        opted_in_at: request.optedInAt,
+        opted_in_method: request.optedInMethod,
+        opted_in_source: request.optedInSource,
       },
     });
 
@@ -167,6 +170,9 @@ export class ContactsResource {
         name: request.name,
         email: request.email,
         metadata: request.metadata,
+        opted_in_at: request.optedInAt,
+        opted_in_method: request.optedInMethod,
+        opted_in_source: request.optedInSource,
       },
     });
 
@@ -320,6 +326,10 @@ export class ContactsResource {
       email: raw.email,
       metadata: raw.metadata,
       optedOut: raw.opted_out ?? r.optedOut,
+      optedInAt: raw.opted_in_at ?? r.optedInAt ?? null,
+      optedInMethod: raw.opted_in_method ?? r.optedInMethod ?? null,
+      optedInSource: raw.opted_in_source ?? r.optedInSource ?? null,
+      optedOutAt: raw.opted_out_at ?? r.optedOutAt ?? null,
       lineType: raw.line_type ?? r.lineType ?? null,
       carrierName: raw.carrier_name ?? r.carrierName ?? null,
       lineTypeCheckedAt: raw.line_type_checked_at ?? r.lineTypeCheckedAt ?? null,
@@ -556,6 +566,10 @@ interface RawContact {
   email?: string | null;
   metadata?: Record<string, any>;
   opted_out?: boolean;
+  opted_in_at?: string | null;
+  opted_in_method?: string | null;
+  opted_in_source?: string | null;
+  opted_out_at?: string | null;
   line_type?: string | null;
   carrier_name?: string | null;
   line_type_checked_at?: string | null;

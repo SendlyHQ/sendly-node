@@ -33,6 +33,28 @@ describe("Enterprise resource", () => {
     vi.restoreAllMocks();
   });
 
+  describe("settings opt-out sharing", () => {
+    it("reads the setting", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse({ shareAcrossWorkspaces: false }));
+
+      const result = await client.enterprise.settings.getOptOutSharing();
+
+      expect(fetchMock.mock.calls[0][0]).toContain("/enterprise/settings/opt-outs");
+      expect(fetchMock.mock.calls[0][1].method).toBe("GET");
+      expect(result).toEqual({ shareAcrossWorkspaces: false });
+    });
+
+    it("turns sharing on", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse({ shareAcrossWorkspaces: true }));
+
+      const result = await client.enterprise.settings.updateOptOutSharing(true);
+
+      expect(fetchMock.mock.calls[0][1].method).toBe("PUT");
+      expect(sentBody(fetchMock)).toEqual({ shareAcrossWorkspaces: true });
+      expect(result.shareAcrossWorkspaces).toBe(true);
+    });
+  });
+
   describe("workspaces.list()", () => {
     const listed = {
       workspaces: [],

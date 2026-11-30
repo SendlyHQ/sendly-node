@@ -485,6 +485,7 @@ export class MessagesResource {
         limit: options.limit,
         offset: options.offset,
         status: options.status,
+        sandbox: options.sandbox,
       },
     });
 
