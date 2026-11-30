@@ -589,6 +589,80 @@ export interface VoiceListResponse {
   data: Voice[];
 }
 
+/**
+ * Where a do-not-call entry came from: added over the API, in the dashboard,
+ * or by an AI agent when the person asked not to be called again.
+ */
+export type VoiceDoNotCallSource = "api" | "dashboard" | "agent" | (string & {});
+
+/**
+ * A number on the workspace's voice do-not-call list.
+ */
+export interface VoiceDoNotCallEntry {
+  /** Always `voice_do_not_call_entry` */
+  object: "voice_do_not_call_entry";
+  /** The listed number, in E.164 */
+  phoneNumber: string;
+  /** Where the entry came from */
+  source: VoiceDoNotCallSource;
+  /** Why it was added, or null */
+  reason: string | null;
+  /** The call on which an AI agent added it, or null */
+  callId: string | null;
+  /** When it was added (ISO 8601) */
+  createdAt: string;
+}
+
+/**
+ * Options for {@link VoiceDoNotCallResource.list}.
+ */
+export interface ListVoiceDoNotCallOptions {
+  /**
+   * Maximum number of entries to return (1-100)
+   * @default 50
+   */
+  limit?: number;
+  /**
+   * Number of entries to skip
+   * @default 0
+   */
+  offset?: number;
+}
+
+/**
+ * Response from {@link VoiceDoNotCallResource.list}.
+ */
+export interface VoiceDoNotCallListResponse {
+  /** The entries, newest first */
+  data: VoiceDoNotCallEntry[];
+  /** Pagination info */
+  pagination: {
+    total: number;
+    limit: number;
+    offset: number;
+    hasMore: boolean;
+  };
+}
+
+/**
+ * Request for {@link VoiceDoNotCallResource.add}.
+ */
+export interface AddVoiceDoNotCallRequest {
+  /** The number never to call, in E.164 */
+  phoneNumber: string;
+  /** Up to 500 characters on why it was added */
+  reason?: string;
+}
+
+/**
+ * Response from {@link VoiceDoNotCallResource.remove}.
+ */
+export interface RemovedVoiceDoNotCallEntry {
+  object: "voice_do_not_call_entry";
+  phoneNumber: string;
+  deleted: true;
+}
+
 function requireText(value: unknown, message: string): void {
   if (typeof value !== "string" || !value.trim()) {
     throw new ValidationError(message);
@@ -1064,6 +1138,103 @@ class VoiceVoicesResource {
   }
 }
 
+class VoiceDoNotCallResource {
+  private readonly http: HttpClient;
+
+  constructor(http: HttpClient) {
+    this.http = http;
+  }
+
+  /**
+   * List the workspace's voice do-not-call list, newest first. Requires the
+   * `calls:read` scope.
+   *
+   * @param options - Pagination
+   * @returns The page and pagination info
+   *
+   * @example
+   * ```typescript
+   * const { data } = await sendly.voice.doNotCall.list({ limit: 100 });
+   * for (const entry of data) console.log(entry.phoneNumber, entry.source);
+   * ```
+   */
+  async list(
+    options: ListVoiceDoNotCallOptions = {},
+  ): Promise<VoiceDoNotCallListResponse> {
+    return this.http.request<VoiceDoNotCallListResponse>({
+      method: "GET",
+      path: "/voice/do-not-call",
+      query: { limit: options.limit, offset: options.offset },
+    });
+  }
+
+  /**
+   * Add a number to the workspace's voice do-not-call list. Every outbound
+   * phone call from the workspace to it is then refused with `do_not_call`
+   * (409). Adding a number that is already listed returns the existing entry
+   * unchanged. Requires the `calls:write` scope; test keys are allowed.
+   *
+   * @param request - The number, and optionally why
+   * @param options - Optional idempotency key
+   * @returns The entry
+   *
+   * @example
+   * ```typescript
+   * await sendly.voice.doNotCall.add({
+   *   phoneNumber: '+15555550123',
+   *   reason: 'Asked by email not to be called',
+   * });
+   * ```
+   *
+   * @throws {ValidationError} If `phoneNumber` is missing
+   * @throws {SendlyError} `invalid_number` (400) when `phoneNumber` is not E.164
+   */
+  async add(
+    request: AddVoiceDoNotCallRequest,
+    options?: IdempotentRequestOptions,
+  ): Promise<VoiceDoNotCallEntry> {
+    requireText(request?.phoneNumber, "A 'phoneNumber' is required");
+
+    return this.http.request<VoiceDoNotCallEntry>({
+      method: "POST",
+      path: "/voice/do-not-call",
+      idempotencyKey: options?.idempotencyKey,
+      body: {
+        phoneNumber: request.phoneNumber,
+        ...(request.reason !== undefined && { reason: request.reason }),
+      },
+    });
+  }
+
+  /**
+   * Remove a number from the workspace's voice do-not-call list. Requires
+   * the `calls:write` scope; test keys are allowed.
+   *
+   * @param phoneNumber - The listed number, in E.164
+   * @param options - Optional idempotency key
+   *
+   * @example
+   * ```typescript
+   * await sendly.voice.doNotCall.remove('+15555550123');
+   * ```
+   *
+   * @throws {ValidationError} If `phoneNumber` is missing
+   * @throws {SendlyError} `do_not_call_entry_not_found` (404) when the number isn't listed
+   */
+  async remove(
+    phoneNumber: string,
+    options?: IdempotentRequestOptions,
+  ): Promise<RemovedVoiceDoNotCallEntry> {
+    requireText(phoneNumber, "A 'phoneNumber' is required");
+
+    return this.http.request<RemovedVoiceDoNotCallEntry>({
+      method: "DELETE",
+      path: `/voice/do-not-call/${encodeURIComponent(phoneNumber)}`,
+      idempotencyKey: options?.idempotencyKey,
+    });
+  }
+}
+
 /**
  * Voice resource - configure numbers, AI agents and voices for phone calls.
  *
@@ -1107,9 +1278,16 @@ export class VoiceResource {
    */
   public readonly voices: VoiceVoicesResource;
 
+  /**
+   * The workspace's voice do-not-call list, checked before every outbound
+   * phone call.
+   */
+  public readonly doNotCall: VoiceDoNotCallResource;
+
   constructor(http: HttpClient) {
     this.numbers = new VoiceNumbersResource(http);
     this.agents = new VoiceAgentsResource(http);
     this.voices = new VoiceVoicesResource(http);
+    this.doNotCall = new VoiceDoNotCallResource(http);
   }
 }

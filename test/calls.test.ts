@@ -98,9 +98,15 @@ describe("Calls Resource", () => {
   };
 
   describe("create()", () => {
+    const consent = {
+      type: "prior_express_written" as const,
+      capturedAt: "2026-11-02T15:04:05.000Z",
+      source: "https://example.com/quote-form",
+    };
     const request = {
       to: "+15555550123",
       agentId,
+      consent,
       from: "+15555550188",
       context: "You are calling Jordan to confirm the 3pm appointment.",
       metadata: { crmId: "lead_8812" },
@@ -127,6 +133,7 @@ describe("Calls Resource", () => {
       expect(bodyOfCall(fetchMock, 0)).toEqual({
         to: "+15555550123",
         agentId,
+        consent,
         from: "+15555550188",
         context: "You are calling Jordan to confirm the 3pm appointment.",
         metadata: { crmId: "lead_8812" },
@@ -136,9 +143,107 @@ describe("Calls Resource", () => {
     it("should send only the wire keys that were given", async () => {
       fetchMock.mockResolvedValue(mockFetchResponse(mockRingingCall, 201));
 
-      await client.calls.create({ to: "+15555550123", agentId });
+      await client.calls.create({ to: "+15555550123", agentId, consent });
 
-      expect(bodyOfCall(fetchMock, 0)).toEqual({ to: "+15555550123", agentId });
+      expect(bodyOfCall(fetchMock, 0)).toEqual({
+        to: "+15555550123",
+        agentId,
+        consent,
+      });
+    });
+
+    it("should send the recording, duration and silence options", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse(mockRingingCall, 201));
+
+      await client.calls.create({
+        to: "+15555550123",
+        agentId,
+        consent: { type: "prior_express", capturedAt: "2026-11-02T15:04:05Z" },
+        record: true,
+        announceRecording: true,
+        maxDurationSecs: 600,
+        silenceTimeoutSecs: 20,
+      });
+
+      expect(bodyOfCall(fetchMock, 0)).toEqual({
+        to: "+15555550123",
+        agentId,
+        consent: { type: "prior_express", capturedAt: "2026-11-02T15:04:05Z" },
+        record: true,
+        announceRecording: true,
+        maxDurationSecs: 600,
+        silenceTimeoutSecs: 20,
+      });
+    });
+
+    it("should send record: false when recording is switched off for the call", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse(mockRingingCall, 201));
+
+      await client.calls.create({ ...request, record: false });
+
+      expect(bodyOfCall(fetchMock, 0).record).toBe(false);
+    });
+
+    it("should reject a missing 'consent' locally", async () => {
+      await expect(
+        client.calls.create({
+          to: "+15555550123",
+          agentId,
+        } as unknown as { to: string; agentId: string; consent: typeof consent }),
+      ).rejects.toThrow("A 'consent' attestation is required");
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("should surface consent_required on 400 without retrying", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse(
+          {
+            error: "consent_required",
+            message: "Calls placed by an AI agent need a consent attestation.",
+          },
+          400,
+        ),
+      );
+
+      const err = await client.calls.create(request).catch((e) => e);
+      expect(err).toBeInstanceOf(SendlyError);
+      expect(err.code).toBe("consent_required");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("should surface do_not_call on 409", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse(
+          {
+            error: "do_not_call",
+            message: "This number is on the workspace's do-not-call list.",
+          },
+          409,
+        ),
+      );
+
+      const err = await noRetryClient.calls.create(request).catch((e) => e);
+      expect(err).toBeInstanceOf(SendlyError);
+      expect(err.code).toBe("do_not_call");
+    });
+
+    it("should surface outside_calling_hours on 422 with retryAt", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse(
+          {
+            error: "outside_calling_hours",
+            message: "It's outside calling hours where this number is.",
+            retryAt: "2026-11-03T13:00:00.000Z",
+          },
+          422,
+        ),
+      );
+
+      const err = await noRetryClient.calls.create(request).catch((e) => e);
+      expect(err).toBeInstanceOf(SendlyError);
+      expect(err.code).toBe("outside_calling_hours");
+      expect(err.statusCode).toBe(422);
+      expect(err.response?.retryAt).toBe("2026-11-03T13:00:00.000Z");
     });
 
     it("should attach an automatic idempotency key", async () => {
@@ -159,17 +264,17 @@ describe("Calls Resource", () => {
 
     it("should reject a missing 'to' locally", async () => {
       await expect(
-        client.calls.create({ to: "", agentId }),
+        client.calls.create({ to: "", agentId, consent }),
       ).rejects.toThrow(ValidationError);
       await expect(
-        client.calls.create({ to: "   ", agentId }),
+        client.calls.create({ to: "   ", agentId, consent }),
       ).rejects.toThrow("A destination 'to' is required");
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it("should reject a missing 'agentId' locally", async () => {
       await expect(
-        client.calls.create({ to: "+15555550123", agentId: "" }),
+        client.calls.create({ to: "+15555550123", agentId: "", consent }),
       ).rejects.toThrow(ValidationError);
       await expect(
         client.calls.create({
@@ -182,7 +287,7 @@ describe("Calls Resource", () => {
     it("should not validate the phone number format locally", async () => {
       fetchMock.mockResolvedValue(mockFetchResponse(mockRingingCall, 201));
 
-      await client.calls.create({ to: "5555550123", agentId });
+      await client.calls.create({ to: "5555550123", agentId, consent });
 
       expect(bodyOfCall(fetchMock, 0).to).toBe("5555550123");
     });
@@ -267,7 +372,7 @@ describe("Calls Resource", () => {
       );
 
       try {
-        await client.calls.create({ to: "+15555550123", agentId });
+        await client.calls.create({ to: "+15555550123", agentId, consent });
         expect.fail("should have thrown");
       } catch (error) {
         expect((error as SendlyError).code).toBe("from_number_required");

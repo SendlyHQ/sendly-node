@@ -191,6 +191,8 @@ export type {
   CallTransfer,
   CallTransferFailureReason,
   TransferCallRequest,
+  CallConsent,
+  CallConsentType,
   CreateCallRequest,
   ListCallsOptions,
   CallListResponse,
@@ -232,6 +234,12 @@ export type {
   DeletedVoiceAgent,
   Voice,
   VoiceListResponse,
+  VoiceDoNotCallSource,
+  VoiceDoNotCallEntry,
+  ListVoiceDoNotCallOptions,
+  VoiceDoNotCallListResponse,
+  AddVoiceDoNotCallRequest,
+  RemovedVoiceDoNotCallEntry,
 } from "./resources/voice";
 
 // Types - Links (URL shortening)

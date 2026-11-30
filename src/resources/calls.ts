@@ -114,6 +114,8 @@ export type CallHangupClass =
   | "agent_already_ended"
   | "agent_remote_hangup"
   | "agent_byo_failed"
+  | "silence_timeout"
+  | "agent_error"
   | "ended"
   | (string & {});
 
@@ -246,6 +248,27 @@ export interface Call {
 }
 
 /**
+ * The kind of consent the person you are calling gave. `prior_express_written`
+ * for telemarketing calls, `prior_express` for informational calls.
+ */
+export type CallConsentType = "prior_express_written" | "prior_express";
+
+/**
+ * Your attestation that the person agreed to be called. Stored with the call.
+ */
+export interface CallConsent {
+  /** The kind of consent the person gave */
+  type: CallConsentType;
+  /** When the consent was captured, as an ISO 8601 timestamp. Must not be in the future. */
+  capturedAt: string;
+  /**
+   * Up to 500 characters saying where or how consent was captured, such as a
+   * form URL, a CRM record id or a recording id.
+   */
+  source?: string;
+}
+
+/**
  * Request to place a call handled by an AI agent.
  */
 export interface CreateCallRequest {
@@ -254,10 +277,40 @@ export interface CreateCallRequest {
   /** The AI agent that talks on the call */
   agentId: string;
   /**
+   * Required, because an AI agent (Sendly's or your own) handles every call
+   * placed through the API. Your attestation that the person agreed to be
+   * called. A call without it is refused with `consent_required` (400).
+   */
+  consent: CallConsent;
+  /**
    * Voice-enabled number in your workspace to call from. Optional when the
-   * workspace has exactly one voice-enabled number; required otherwise.
+   * workspace has one local number that can place calls, or none and one
+   * toll-free voice number; required otherwise.
    */
   from?: string;
+  /**
+   * Record this call (`true`) or not (`false`). Defaults to the workspace's
+   * "Record calls" setting.
+   */
+  record?: boolean;
+  /**
+   * When the call is recorded, the agent says "This call is recorded." before
+   * its opening line. Defaults to the workspace's "Announce recording" setting.
+   */
+  announceRecording?: boolean;
+  /**
+   * Longest the call may run once answered, 60 to 3600 seconds. The agent
+   * says goodbye and the call ends with hangup class `max_duration`.
+   * @default 3600
+   */
+  maxDurationSecs?: number;
+  /**
+   * Seconds of silence from the other party, 10 to 300, before the agent asks
+   * if they are still there. If the silence lasts as long again, the agent
+   * hangs up with hangup class `silence_timeout`.
+   * @default 30
+   */
+  silenceTimeoutSecs?: number;
   /**
    * Up to 2000 characters appended to the agent's instructions for this
    * call only (for example who is being called and why). Not echoed back.
@@ -412,18 +465,26 @@ export class CallsResource {
    *   to: '+15555550123',
    *   agentId: '3c4d5e6f-7081-4293-a4b5-c6d7e8f90a1b',
    *   from: '+15555550188',
+   *   consent: {
+   *     type: 'prior_express_written',
+   *     capturedAt: '2026-11-02T15:04:05Z',
+   *     source: 'https://example.com/quote-form',
+   *   },
    * });
    * console.log(call.id, call.status); // "6f1c2d3e-...", "ringing"
    * ```
    *
-   * @throws {ValidationError} If `to` or `agentId` is missing
+   * @throws {ValidationError} If `to`, `agentId` or `consent` is missing
+   * @throws {SendlyError} `consent_required` (400) when `consent` is missing
+   * @throws {SendlyError} `do_not_call` (409) when `to` is on the workspace's do-not-call list
+   * @throws {SendlyError} `outside_calling_hours` (422) before 8am or after 9pm at the recipient's local time; `retryAt` says when calls open
    * @throws {SendlyError} `voice_not_enabled` (404) when voice isn't switched on for the workspace
    * @throws {SendlyError} `agent_not_found` (404) / `agent_disabled` (409)
    * @throws {SendlyError} `agent_kind_unsupported` (409) when the agent's `kind` is `sip` or `websocket`, which answer incoming calls only
    * @throws {SendlyError} `from_number_required` (400) when the workspace has several voice-enabled numbers and `from` is missing
    * @throws {SendlyError} `e911_required` (428) when the number has no emergency address
    * @throws {InsufficientCreditsError} When the balance is below one minute at the agent rate
-   * @throws {SendlyError} `lines_busy` (409) / `daily_call_limit` (429)
+   * @throws {SendlyError} `lines_busy` (409) / `daily_call_limit` (429), with `limit` naming the cap that was hit
    */
   async create(
     request: CreateCallRequest,
@@ -435,6 +496,9 @@ export class CallsResource {
     if (typeof request.agentId !== "string" || !request.agentId.trim()) {
       throw new ValidationError("An 'agentId' is required");
     }
+    if (!request.consent || typeof request.consent !== "object") {
+      throw new ValidationError("A 'consent' attestation is required");
+    }
 
     return this.http.request<Call>({
       method: "POST",
@@ -443,9 +507,20 @@ export class CallsResource {
       body: {
         to: request.to,
         agentId: request.agentId,
+        consent: request.consent,
         ...(request.from !== undefined && { from: request.from }),
         ...(request.context !== undefined && { context: request.context }),
         ...(request.metadata !== undefined && { metadata: request.metadata }),
+        ...(request.record !== undefined && { record: request.record }),
+        ...(request.announceRecording !== undefined && {
+          announceRecording: request.announceRecording,
+        }),
+        ...(request.maxDurationSecs !== undefined && {
+          maxDurationSecs: request.maxDurationSecs,
+        }),
+        ...(request.silenceTimeoutSecs !== undefined && {
+          silenceTimeoutSecs: request.silenceTimeoutSecs,
+        }),
       },
     });
   }

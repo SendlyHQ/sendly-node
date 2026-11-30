@@ -2306,6 +2306,14 @@ export type SendlyErrorCode =
   | "e911_required"
   | "lines_busy"
   | "daily_call_limit"
+  /** A call placed by an AI agent needs a `consent` attestation (HTTP 400) */
+  | "consent_required"
+  /** The number is on the workspace's voice do-not-call list (HTTP 409) */
+  | "do_not_call"
+  /** It is before 8am or after 9pm at the recipient's local time (HTTP 422); `retryAt` says when calls open */
+  | "outside_calling_hours"
+  /** The number is not on the workspace's voice do-not-call list (HTTP 404) */
+  | "do_not_call_entry_not_found"
   | "call_not_found"
   | "invalid_voice_mode"
   | "agent_limit"
@@ -2453,6 +2461,11 @@ export interface ApiErrorResponse {
   retryAfter?: number;
 
   /**
+   * When calls to the number open again, ISO 8601 (for outside_calling_hours errors)
+   */
+  retryAt?: string;
+
+  /**
    * Field-level detail (for validation errors such as rcs_invalid_content)
    */
   errors?: ApiFieldError[];
@@ -2496,9 +2509,11 @@ export interface ApiErrorResponse {
   resetsAt?: string;
 
   /**
-   * The daily limit that was reached (daily_link_limit_reached)
+   * The daily limit that was reached (daily_link_limit_reached), or which
+   * calling cap was hit: `workspace`, `enterprise` or `platform` for
+   * lines_busy, `workspace` or `platform` for daily_call_limit
    */
-  limit?: number;
+  limit?: number | "workspace" | "enterprise" | "platform";
 
   /**
    * Why a destination was refused (link_destination_not_allowed):

@@ -1746,8 +1746,16 @@ const call = await sendly.calls.create({
   to: '+15125550142',
   agentId: '3c4d5e6f-7081-4293-a4b5-c6d7e8f90a1b',
   from: '+15125550123',
+  consent: {
+    type: 'prior_express_written',
+    capturedAt: '2026-11-02T15:04:05Z',
+    source: 'https://example.com/quote-form',
+  },
   context: 'You are calling Jordan to confirm the 3pm appointment on Tuesday.',
   metadata: { crmId: 'lead_8812' },
+  record: true,
+  announceRecording: true,
+  maxDurationSecs: 600,
 });
 console.log(call.id, call.status); // "6f1c2d3e-...", "ringing"
 
@@ -1781,13 +1789,34 @@ if (recording.status === 'ready') {
 }
 ```
 
-Refusals come back as `SendlyError` with a code: `agent_not_found` (404),
-`agent_disabled` (409), `from_number_required` (400), `e911_required` (428,
-register an emergency address first), `lines_busy` (409, retry shortly),
-`daily_call_limit` (429), and `call_not_found` (404). A balance below one
+Every call an AI agent places needs `consent`: your attestation of how the
+person agreed to be called (`prior_express_written` or `prior_express`, when,
+and optionally where). Sendly stores it with the call. Calls are only placed
+between 8am and 9pm at the recipient's local time, worked out from the area
+code, and never to a number on the workspace's do-not-call list
+(`sendly.voice.doNotCall`). An agent adds the person to that list itself when
+they ask not to be called again. These checks help, but meeting the TCPA and
+state law is your responsibility; see the voice docs, and talk to your own
+counsel.
+
+Refusals come back as `SendlyError` with a code: `consent_required` (400),
+`do_not_call` (409), `outside_calling_hours` (422, `error.response.retryAt`
+says when calls open), `agent_not_found` (404), `agent_disabled` (409),
+`from_number_required` (400), `e911_required` (428, register an emergency
+address first), `lines_busy` (409, retry shortly; `error.response.limit` is
+`workspace`, `enterprise` or `platform`), `daily_call_limit` (429), and
+`call_not_found` (404). A balance below one
 minute at the agent rate throws `InsufficientCreditsError`. The
 `call.started`, `call.completed` and `call.recording.ready` webhooks carry
 the same call as a snake_case object (see [Lifecycle Events](#lifecycle-events)).
+
+### Do-not-call list
+
+```typescript
+await sendly.voice.doNotCall.add({ phoneNumber: '+15125550142', reason: 'Asked by email' });
+const { data } = await sendly.voice.doNotCall.list({ limit: 100 });
+await sendly.voice.doNotCall.remove('+15125550142');
+```
 
 ### Configure voice
 
@@ -2252,7 +2281,7 @@ Create an API key (a test key unless `type` is `'live'`). The raw `key` is retur
 
 #### `create(request: CreateCallRequest, options?: IdempotentRequestOptions): Promise<Call>`
 
-Place a phone call handled by an AI agent. Requires `calls:write` and a live key; returns the call while it rings.
+Place a phone call handled by an AI agent. Requires `calls:write`, a live key and a `consent` attestation; returns the call while it rings. Optional `record`, `announceRecording`, `maxDurationSecs` (60-3600) and `silenceTimeoutSecs` (10-300).
 
 #### `list(options?: ListCallsOptions): Promise<CallListResponse>`
 
@@ -2311,6 +2340,18 @@ Delete an agent and revoke its sending key. Refused with `409 agent_in_use` whil
 #### `voices.list(): Promise<VoiceListResponse>`
 
 List the voices an agent can speak with.
+
+#### `doNotCall.list(options?: ListVoiceDoNotCallOptions): Promise<VoiceDoNotCallListResponse>`
+
+List the workspace's voice do-not-call list, newest first. Pagination via `limit` (1-100) and `offset`.
+
+#### `doNotCall.add(request: AddVoiceDoNotCallRequest, options?: IdempotentRequestOptions): Promise<VoiceDoNotCallEntry>`
+
+Add a number so no outbound call from the workspace reaches it. Adding a listed number returns the existing entry.
+
+#### `doNotCall.remove(phoneNumber: string, options?: IdempotentRequestOptions): Promise<RemovedVoiceDoNotCallEntry>`
+
+Remove a number from the list.
 
 ## Enterprise
 

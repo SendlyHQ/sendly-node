@@ -18,6 +18,9 @@ import type {
   VoiceListResponse,
   VoiceNumber,
   VoiceNumberListResponse,
+  VoiceDoNotCallEntry,
+  VoiceDoNotCallListResponse,
+  RemovedVoiceDoNotCallEntry,
 } from "../src/resources/voice";
 
 function urlOfCall(fetchMock: ReturnType<typeof vi.fn>, index: number): URL {
@@ -119,6 +122,7 @@ describe("Voice Resource", () => {
     );
     expect(typeof client.voice.agents.delete).toBe("function");
     expect(typeof client.voice.voices.list).toBe("function");
+    expect(typeof client.voice.doNotCall.add).toBe("function");
   });
 
   describe("numbers.list()", () => {
@@ -959,6 +963,96 @@ describe("Voice Resource", () => {
       });
       await expect(client.voice.agents.test("")).rejects.toThrow(/id/);
       expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("doNotCall", () => {
+    const entry: VoiceDoNotCallEntry = {
+      object: "voice_do_not_call_entry",
+      phoneNumber: "+15555550123",
+      source: "api",
+      reason: "Asked by email not to be called",
+      callId: null,
+      createdAt: "2026-11-30T10:00:00.000Z",
+    };
+
+    it("lists entries with paging as query keys", async () => {
+      const page: VoiceDoNotCallListResponse = {
+        data: [entry, { ...entry, phoneNumber: "+15555550124", source: "agent", reason: null, callId: "call_1" }],
+        pagination: { total: 2, limit: 10, offset: 0, hasMore: false },
+      };
+      fetchMock.mockResolvedValue(mockFetchResponse(page));
+
+      const out = await client.voice.doNotCall.list({ limit: 10, offset: 0 });
+
+      expect(out).toEqual(page);
+      expect(methodOfCall(fetchMock, 0)).toBe("GET");
+      const url = urlOfCall(fetchMock, 0);
+      expect(url.pathname).toBe("/api/v1/voice/do-not-call");
+      expect(url.searchParams.get("limit")).toBe("10");
+      expect(url.searchParams.get("offset")).toBe("0");
+      expect(keyOfCall(fetchMock, 0)).toBeUndefined();
+    });
+
+    it("adds a number with a reason and an automatic idempotency key", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse(entry, 201));
+
+      const out = await client.voice.doNotCall.add({
+        phoneNumber: "+15555550123",
+        reason: "Asked by email not to be called",
+      });
+
+      expect(out).toEqual(entry);
+      expect(methodOfCall(fetchMock, 0)).toBe("POST");
+      expect(urlOfCall(fetchMock, 0).pathname).toBe("/api/v1/voice/do-not-call");
+      expect(bodyOfCall(fetchMock, 0)).toEqual({
+        phoneNumber: "+15555550123",
+        reason: "Asked by email not to be called",
+      });
+      expect(keyOfCall(fetchMock, 0)).toMatch(/^sendly-node-retry-/);
+    });
+
+    it("sends only the phone number when no reason is given, with a caller key", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse(entry, 200));
+
+      await client.voice.doNotCall.add({ phoneNumber: "+15555550123" }, { idempotencyKey: "dnc-1" });
+
+      expect(bodyOfCall(fetchMock, 0)).toEqual({ phoneNumber: "+15555550123" });
+      expect(keyOfCall(fetchMock, 0)).toBe("dnc-1");
+    });
+
+    it("refuses a missing phone number before any request", async () => {
+      await expect(client.voice.doNotCall.add({ phoneNumber: "" })).rejects.toThrow(ValidationError);
+      await expect(client.voice.doNotCall.remove("  ")).rejects.toThrow(ValidationError);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("removes a number by its percent-encoded E.164", async () => {
+      const removed: RemovedVoiceDoNotCallEntry = {
+        object: "voice_do_not_call_entry",
+        phoneNumber: "+15555550123",
+        deleted: true,
+      };
+      fetchMock.mockResolvedValue(mockFetchResponse(removed));
+
+      const out = await client.voice.doNotCall.remove("+15555550123");
+
+      expect(out).toEqual(removed);
+      expect(methodOfCall(fetchMock, 0)).toBe("DELETE");
+      expect(urlOfCall(fetchMock, 0).pathname).toBe("/api/v1/voice/do-not-call/%2B15555550123");
+    });
+
+    it("surfaces do_not_call_entry_not_found on 404", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse(
+          { error: "do_not_call_entry_not_found", message: "That number isn't on the do-not-call list." },
+          404,
+        ),
+      );
+
+      const err = await noRetryClient.voice.doNotCall.remove("+15555550123").catch((e) => e);
+      expect(err).toBeInstanceOf(SendlyError);
+      expect(err.code).toBe("do_not_call_entry_not_found");
     });
   });
 });
