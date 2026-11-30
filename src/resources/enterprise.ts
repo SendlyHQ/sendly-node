@@ -773,13 +773,25 @@ class CreditsSubResource {
     this.http = http;
   }
 
-  async get(): Promise<{ balance: number; lifetimeCredits: number; reservedBalance: number }> {
+  async get(): Promise<{
+    balance: number;
+    lifetimeCredits: number;
+    reservedBalance: number;
+    overageCredits?: number;
+    maxOverageCredits?: number;
+  }> {
     const response = await this.http.request<unknown>({
       method: "GET",
       path: "/enterprise/credits",
     });
 
-    return transformKeys(response) as { balance: number; lifetimeCredits: number; reservedBalance: number };
+    return transformKeys(response) as {
+      balance: number;
+      lifetimeCredits: number;
+      reservedBalance: number;
+      overageCredits?: number;
+      maxOverageCredits?: number;
+    };
   }
 
   async deposit(amount: number, description?: string): Promise<{ balance: number; lifetimeCredits: number }> {

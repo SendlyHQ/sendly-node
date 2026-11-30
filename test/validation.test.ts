@@ -309,5 +309,16 @@ describe("Validation Utilities", () => {
       expect(calculateSegments("A".repeat(69) + "世")).toBe(1);
       expect(calculateSegments("A".repeat(70) + "世")).toBe(2);
     });
+
+    it("counts a curly quote as UCS-2", () => {
+      expect(calculateSegments("A".repeat(69) + "\u2019")).toBe(1);
+      expect(calculateSegments("A".repeat(70) + "\u2019")).toBe(2);
+    });
+
+    it("counts GSM-7 extension characters twice and accented GSM letters once", () => {
+      expect(calculateSegments("€".repeat(80))).toBe(1);
+      expect(calculateSegments("€".repeat(81))).toBe(2);
+      expect(calculateSegments("é".repeat(160))).toBe(1);
+    });
   });
 });

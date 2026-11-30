@@ -2091,10 +2091,12 @@ calculateSegments('Hello!'); // 1
 calculateSegments('A'.repeat(200)); // 2
 ```
 
-`calculateSegments` is an estimate: it treats any non-ASCII character as
-needing UCS-2 (70 characters a segment) and does not count GSM-7 extension
-characters twice. What you are billed for is the `segments` on the message
-the API returns, and `creditsNeeded` from `previewBatch()` before a send.
+`calculateSegments` counts segments the way the API bills them: GSM-7
+extension characters (`€ [ ] { } ~ ^ | \`) count twice, and any character
+outside GSM-7 (an emoji, a curly quote) makes the whole message UCS-2 (70
+characters, or 67 a segment once split). It is still an estimate: what you are
+billed for is the `segments` on the message the API returns, and
+`creditsNeeded` from `previewBatch()` before a send.
 
 ## TypeScript
 

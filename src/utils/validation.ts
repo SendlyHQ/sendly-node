@@ -193,21 +193,36 @@ export function isCountrySupported(countryCode: string): boolean {
   return ALL_SUPPORTED_COUNTRIES.includes(countryCode.toUpperCase());
 }
 
+const GSM7_BASIC = new Set(
+  Array.from(
+    "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?" +
+      "¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà",
+  ),
+);
+
+const GSM7_EXTENSION = new Set(Array.from("\f^{}\\[~]|€"));
+
 /**
- * Calculate number of SMS segments for a message
+ * Calculate number of SMS segments for a message, the way Sendly bills it:
+ * GSM-7 extension characters count twice, and any character outside GSM-7
+ * makes the whole message UCS-2 (70/67 per segment, in UTF-16 units).
  */
 export function calculateSegments(text: string): number {
-  // Check if message contains non-GSM characters (requires UCS-2 encoding)
-  const isUnicode = /[^\x00-\x7F]/.test(text);
+  let septets = 0;
+  let isGsm7 = true;
+  for (const ch of text) {
+    if (GSM7_BASIC.has(ch)) septets += 1;
+    else if (GSM7_EXTENSION.has(ch)) septets += 2;
+    else isGsm7 = false;
+  }
 
-  // GSM: 160 chars single, 153 chars per segment for multi
-  // UCS-2: 70 chars single, 67 chars per segment for multi
-  const singleLimit = isUnicode ? 70 : 160;
-  const multiLimit = isUnicode ? 67 : 153;
+  const length = isGsm7 ? septets : text.length;
+  const singleLimit = isGsm7 ? 160 : 70;
+  const multiLimit = isGsm7 ? 153 : 67;
 
-  if (text.length <= singleLimit) {
+  if (length <= singleLimit) {
     return 1;
   }
 
-  return Math.ceil(text.length / multiLimit);
+  return Math.ceil(length / multiLimit);
 }
