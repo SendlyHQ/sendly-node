@@ -228,6 +228,15 @@ export function verifyWebhookSignature(
     return false;
   }
 
+  if (signature.startsWith("t=")) {
+    return verifyEnterpriseWebhookSignature(
+      payload,
+      signature,
+      secret,
+      toleranceSeconds,
+    );
+  }
+
   // If timestamp provided, verify it's within tolerance
   if (timestamp) {
     const timestampNum = parseInt(timestamp, 10);
@@ -256,6 +265,78 @@ export function verifyWebhookSignature(
     // Lengths don't match
     return false;
   }
+}
+
+/**
+ * Verify an enterprise webhook signature
+ *
+ * Enterprise (account-level) webhooks send
+ * `X-Sendly-Signature: t=<timestamp>,v1=<hex>`, where `<hex>` is the
+ * HMAC-SHA256 of `<timestamp>.<raw body>` keyed with the enterprise signing
+ * secret. {@link verifyWebhookSignature} also accepts this format, so either
+ * function works for an enterprise delivery.
+ *
+ * @param payload - Raw request body as string (JSON)
+ * @param signature - X-Sendly-Signature header value
+ * @param secret - Your enterprise webhook signing secret
+ * @param toleranceSeconds - Maximum age of webhook in seconds (default: 300 = 5 minutes)
+ * @returns true if signature is valid
+ *
+ * @example
+ * ```typescript
+ * import { verifyEnterpriseWebhookSignature } from '@sendly/node';
+ *
+ * const isValid = verifyEnterpriseWebhookSignature(
+ *   req.body, // raw body string
+ *   req.headers['x-sendly-signature'],
+ *   process.env.SENDLY_ENTERPRISE_WEBHOOK_SECRET,
+ * );
+ * ```
+ */
+export function verifyEnterpriseWebhookSignature(
+  payload: string,
+  signature: string,
+  secret: string,
+  toleranceSeconds: number = 300,
+): boolean {
+  if (!payload || !signature || !secret) {
+    return false;
+  }
+
+  let timestamp: string | undefined;
+  const candidates: string[] = [];
+  for (const part of signature.split(",")) {
+    const index = part.indexOf("=");
+    if (index === -1) continue;
+    const key = part.slice(0, index).trim();
+    const value = part.slice(index + 1).trim();
+    if (key === "t") timestamp = value;
+    if (key === "v1") candidates.push(value);
+  }
+  if (!timestamp || !/^\d+$/.test(timestamp) || candidates.length === 0) {
+    return false;
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  if (Math.abs(now - parseInt(timestamp, 10)) > toleranceSeconds) {
+    return false;
+  }
+
+  const expected = crypto
+    .createHmac("sha256", secret)
+    .update(`${timestamp}.${payload}`)
+    .digest("hex");
+
+  return candidates.some((candidate) => {
+    try {
+      return crypto.timingSafeEqual(
+        Buffer.from(candidate),
+        Buffer.from(expected),
+      );
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**

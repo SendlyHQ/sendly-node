@@ -519,6 +519,7 @@ export {
   Webhooks,
   WebhookSignatureError,
   verifyWebhookSignature,
+  verifyEnterpriseWebhookSignature,
   parseWebhookEvent,
   webhookObject,
   generateWebhookSignature,

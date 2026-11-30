@@ -2465,6 +2465,10 @@ if (hook.signingSecret) console.log('Store this:', hook.signingSecret);
 // Rotate the signing secret
 const { secret } = await client.enterprise.webhooks.rotateSecret();
 
+// Verify a delivery: X-Sendly-Signature is t=<timestamp>,v1=<hex>
+import { verifyEnterpriseWebhookSignature } from '@sendly/node';
+const valid = verifyEnterpriseWebhookSignature(rawBody, req.headers['x-sendly-signature'], secret);
+
 // Analytics
 const overview = await client.enterprise.analytics.overview();
 const messages = await client.enterprise.analytics.messages({ period: '30d' });

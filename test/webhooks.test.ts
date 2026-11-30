@@ -8,9 +8,48 @@ import {
   Webhooks,
   WebhookSignatureError,
   verifyWebhookSignature,
+  verifyEnterpriseWebhookSignature,
   parseWebhookEvent,
 } from "../src/utils/webhooks";
 import type { WebhookEvent } from "../src/types";
+
+describe("verifyEnterpriseWebhookSignature", () => {
+  const secret = "a".repeat(64);
+  const body = JSON.stringify({ id: "evt_1", type: "message.received", enterprise: true });
+  const sign = (t: number, payload = body) =>
+    `t=${t},v1=${createHmac("sha256", secret).update(`${t}.${payload}`).digest("hex")}`;
+
+  it("accepts an enterprise delivery signed t=,v1=", () => {
+    const now = Math.floor(Date.now() / 1000);
+    expect(verifyEnterpriseWebhookSignature(body, sign(now), secret)).toBe(true);
+  });
+
+  it("is accepted by verifyWebhookSignature too, with or without the timestamp header", () => {
+    const now = Math.floor(Date.now() / 1000);
+    expect(verifyWebhookSignature(body, sign(now), secret)).toBe(true);
+    expect(verifyWebhookSignature(body, sign(now), secret, String(now))).toBe(true);
+    expect(new Webhooks(secret).verify(body, sign(now), String(now))).toBe(true);
+  });
+
+  it("rejects a tampered body, a wrong secret and a stale timestamp", () => {
+    const now = Math.floor(Date.now() / 1000);
+    expect(verifyEnterpriseWebhookSignature(body + " ", sign(now), secret)).toBe(false);
+    expect(verifyEnterpriseWebhookSignature(body, sign(now), "b".repeat(64))).toBe(false);
+    expect(verifyEnterpriseWebhookSignature(body, sign(now - 3600), secret)).toBe(false);
+  });
+
+  it("rejects malformed headers", () => {
+    expect(verifyEnterpriseWebhookSignature(body, "t=abc,v1=00", secret)).toBe(false);
+    expect(verifyEnterpriseWebhookSignature(body, "t=123", secret)).toBe(false);
+    expect(verifyEnterpriseWebhookSignature(body, "", secret)).toBe(false);
+  });
+
+  it("still verifies workspace sha256= signatures as before", () => {
+    const now = String(Math.floor(Date.now() / 1000));
+    const workspace = `sha256=${createHmac("sha256", secret).update(`${now}.${body}`).digest("hex")}`;
+    expect(verifyWebhookSignature(body, workspace, secret, now)).toBe(true);
+  });
+});
 
 describe("Webhooks", () => {
   const testSecret = "whsec_test_secret_123";
