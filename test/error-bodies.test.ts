@@ -138,6 +138,42 @@ describe("Error bodies", () => {
     });
   });
 
+  describe("sendlyCode", () => {
+    it("exposes the specific code the API added to a sentence body", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse(
+          { error: "Workspace limit reached", sendlyCode: "workspace_limit_reached" },
+          403,
+        ),
+      );
+
+      const error = await caught(
+        client.enterprise.workspaces.transferCredits("org_target", {
+          sourceWorkspaceId: "org_source",
+          amount: 5,
+        }),
+      );
+
+      expect(error.code).toBe("forbidden");
+      expect(error.sendlyCode).toBe("workspace_limit_reached");
+      expect(error.message).toBe("Workspace limit reached");
+    });
+
+    it("uses the code in `error` when there is no sendlyCode", () => {
+      const error = SendlyError.fromResponse(409, {
+        error: "workspace_name_taken",
+        message: "A workspace with this name exists",
+      } as any);
+      expect(error.code).toBe("workspace_name_taken");
+      expect(error.sendlyCode).toBe("workspace_name_taken");
+    });
+
+    it("is undefined for a bare sentence", () => {
+      const error = SendlyError.fromResponse(404, { error: "Contact not found" } as any);
+      expect(error.sendlyCode).toBeUndefined();
+    });
+  });
+
   describe("no `error` field", () => {
     it("derives the code from the status, so a failed webhook test is a ValidationError", async () => {
       fetchMock.mockResolvedValue(

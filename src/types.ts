@@ -2461,6 +2461,11 @@ export interface ApiErrorResponse {
   retryAfter?: number;
 
   /**
+   * The specific registered code for an error whose `error` is a sentence
+   */
+  sendlyCode?: string;
+
+  /**
    * When calls to the number open again, ISO 8601 (for outside_calling_hours errors)
    */
   retryAt?: string;
@@ -5004,6 +5009,8 @@ export interface SetCustomDomainResult {
 export interface SendInvitationOptions {
   email: string;
   role: "admin" | "member" | "viewer";
+  /** Email the invitee the accept link. Defaults to false. */
+  sendEmail?: boolean;
 }
 
 export interface Invitation {
@@ -5012,6 +5019,10 @@ export interface Invitation {
   role: string;
   status: string;
   expiresAt: string;
+  /** The link the invitee opens to accept. Returned when the invitation is created. */
+  acceptUrl?: string;
+  /** Whether Sendly emailed the invitee. Returned when the invitation is created. */
+  emailSent?: boolean;
 }
 
 export interface QuotaSettings {

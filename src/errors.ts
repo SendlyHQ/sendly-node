@@ -5,6 +5,16 @@
 
 import type { ApiErrorResponse, SendlyErrorCode } from "./types";
 
+const CODE_SHAPE = /^[a-z][a-z0-9_]*$/;
+
+function specificCode(response?: ApiErrorResponse): string | undefined {
+  const added = response?.sendlyCode;
+  if (typeof added === "string" && CODE_SHAPE.test(added)) return added;
+  const raw = response?.error;
+  if (typeof raw === "string" && CODE_SHAPE.test(raw)) return raw;
+  return undefined;
+}
+
 /**
  * Base error class for all Sendly SDK errors
  */
@@ -24,6 +34,15 @@ export class SendlyError extends Error {
    */
   public readonly response?: ApiErrorResponse;
 
+  /**
+   * The specific code the API gave this error, such as
+   * `workspace_limit_reached` or `workspace_name_taken`. Read from the
+   * response's `sendlyCode`, or its `error` when that is already a code.
+   * `code` stays the broader status-based code (for example `forbidden`)
+   * when the API described the error in a sentence.
+   */
+  public readonly sendlyCode?: string;
+
   constructor(
     message: string,
     code: SendlyErrorCode,
@@ -35,6 +54,7 @@ export class SendlyError extends Error {
     this.code = code;
     this.statusCode = statusCode;
     this.response = response;
+    this.sendlyCode = specificCode(response);
 
     // Maintains proper stack trace for where error was thrown
     if (Error.captureStackTrace) {

@@ -529,6 +529,7 @@ class WorkspacesSubResource {
       body: {
         email: options.email,
         role: options.role,
+        ...(options.sendEmail !== undefined && { sendEmail: options.sendEmail }),
       },
     });
 
