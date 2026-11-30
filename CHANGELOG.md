@@ -1,5 +1,30 @@
 # @sendly/node
 
+## 4.8.0
+
+### Minor Changes
+
+- [#331](https://github.com/SendlyHQ/sendly/pull/331) [`d83ca40`](https://github.com/SendlyHQ/sendly/commit/d83ca40f5e84995acec1a5aab7fe885aebe1d9db) Thanks [@sendly-live](https://github.com/sendly-live)! - Enterprise provisioning is safe to retry, and toll-free filing reports what really happened.
+  - Workspace names no longer need to be unique. A name whose slug another workspace on Sendly already has gets a suffixed slug (`acme-corp-3f9a1c`) instead of a 409. Before this change, a retried create without an `Idempotency-Key` usually failed with that 409, which happened to stop duplicates. It now creates a second workspace. Send `externalId` (Node: `workspaces.create({ externalId })`, `provision({ externalId })`, bulk items' `externalId`; Python: `external_id`) or an `Idempotency-Key` to make a create or provision safe to retry: a repeat with the same `externalId` returns the first workspace with `existing: true`.
+  - `enterprise.getAccount({ limit, offset })` pages the workspaces and adds `pagination`. Without them it still returns every workspace.
+  - In pooled credit mode, `creditBalance` and `balance` stay each workspace's own balance. The account, workspace, credits and list responses add `pooled: true` and `poolBalance`.
+  - Verification submit answers 422 `verification_filing_refused` when the carrier refuses the content (final), 503 `verification_filing_failed` when it could not be filed for now (retry), and 409 `verification_filing_in_progress` while another request is filing it. The first submission answers 201 with `filed: false` and `filingError` when it was not filed, and buys a number only when it files.
+
+- [#341](https://github.com/SendlyHQ/sendly/pull/341) [`9450db8`](https://github.com/SendlyHQ/sendly/commit/9450db8df87f5553e06c720b8f175c6059af02c4) Thanks [@sendly-live](https://github.com/sendly-live)! - Voice calling rules, contact consent, opt-out sharing and signed enterprise webhooks.
+  - **Consent on agent calls (breaking for the API, not the SDK types).** `POST /api/v1/calls` now requires `consent` because an AI agent handles every call placed over the API. Pass it with `calls.create({ ..., consent: { type: "prior_express_written", capturedAt } })` (Python: `consent={"type": ..., "captured_at": ...}`). A call without it is refused with `consent_required` (400) and costs nothing. New types: `CallConsent`, `CallConsentType`.
+  - **Calling hours and do-not-call.** Agent calls ring only between 8am and 9pm in the recipient's local time; outside that window the API answers `outside_calling_hours` (422) and the error carries `retryAt`. `voice.doNotCall` lists, adds and removes numbers on the workspace's do-not-call list; a listed number answers `do_not_call` (409).
+  - **Per-call options.** `record`, `announceRecording`, `maxDurationSecs` and `silenceTimeoutSecs` on `calls.create`.
+  - **Error codes.** `SendlyError` gains `sendlyCode`, the registered code for an error whose `error` is a sentence.
+  - **Contact consent.** Contacts take and return `optedInAt`, `optedInMethod` and `optedInSource`, and return `optedOutAt`.
+  - **Enterprise.** `enterprise.settings.getOptOutSharing()` and `updateOptOutSharing(true)` share opt-outs across every workspace. `enterprise.getAccount({ limit, offset })` pages workspaces. `verifyEnterpriseWebhookSignature()` checks the `t=`-style signature on enterprise webhooks, and `verifyWebhookSignature()` routes to it automatically.
+  - **Credit transfers.** `/api/v1/credits/transfer` needs the `credits:write` scope for keys created after 30 November 2026, and refuses a transfer to or from a workspace on the enterprise credit pool with 400.
+
+### Patch Changes
+
+- [#329](https://github.com/SendlyHQ/sendly/pull/329) [`c80244b`](https://github.com/SendlyHQ/sendly/commit/c80244b72736fb970e60d5375e904ffdd648f335) Thanks [@sendly-live](https://github.com/sendly-live)! - `enterprise.credits.get()` is typed with the pool's `overageCredits` (credits of overage owed) and `maxOverageCredits` (how far below zero the pool may go).
+
+- [#329](https://github.com/SendlyHQ/sendly/pull/329) [`c80244b`](https://github.com/SendlyHQ/sendly/commit/c80244b72736fb970e60d5375e904ffdd648f335) Thanks [@sendly-live](https://github.com/sendly-live)! - `calculateSegments()` now counts segments the way the API bills them: GSM-7 extension characters (`€ [ ] { } ~ ^ | \`) count twice, accented GSM-7 letters (é, ñ, ü) stay GSM-7 instead of being treated as Unicode, and a UCS-2 message is counted in UTF-16 units. Python's `calculate_segments()` follows the same rules in the next fleet release.
+
 ## 4.7.0
 
 ### Minor Changes
