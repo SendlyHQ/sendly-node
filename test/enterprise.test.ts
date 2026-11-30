@@ -33,6 +33,33 @@ describe("Enterprise resource", () => {
     vi.restoreAllMocks();
   });
 
+  describe("externalId and account paging", () => {
+    it("sends externalId on create and provision", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse({ id: "ws_1", name: "A", slug: "a", externalId: "crm-1", existing: true }),
+      );
+
+      const created = await client.enterprise.workspaces.create({ name: "A", externalId: "crm-1" });
+      await client.enterprise.provision({ name: "A", externalId: "crm-1" });
+
+      expect(sentBody(fetchMock, 0)).toEqual({ name: "A", externalId: "crm-1" });
+      expect(sentBody(fetchMock, 1)).toEqual({ name: "A", externalId: "crm-1" });
+      expect(created.existing).toBe(true);
+    });
+
+    it("pages the account's workspaces", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse({ id: "ent_1", maxWorkspaces: 10, workspaceCount: 0, workspaces: [], metadata: {} }),
+      );
+
+      await client.enterprise.getAccount({ limit: 200, offset: 400 });
+
+      const url = new URL(String(fetchMock.mock.calls[0][0]));
+      expect(url.pathname).toMatch(/\/v1\/enterprise\/account$/);
+      expect(Object.fromEntries(url.searchParams)).toEqual({ limit: "200", offset: "400" });
+    });
+  });
+
   describe("settings opt-out sharing", () => {
     it("reads the setting", async () => {
       fetchMock.mockResolvedValue(mockFetchResponse({ shareAcrossWorkspaces: false }));

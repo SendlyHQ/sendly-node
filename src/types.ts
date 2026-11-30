@@ -4330,8 +4330,23 @@ export interface EnterpriseAccount {
   id: string;
   maxWorkspaces: number;
   workspaceCount: number;
+  /** Every workspace, oldest first, or one page when `limit` or `offset` is sent */
   workspaces: EnterpriseWorkspaceSummary[];
+  /** Present only when `limit` or `offset` was sent */
+  pagination?: { limit: number; offset: number; total: number; hasMore: boolean };
+  creditPoolMode?: "workspace" | "pooled" | null;
+  /** True when workspaces spend from a shared pool */
+  pooled?: true;
+  /** The pool's balance, in pooled credit mode */
+  poolBalance?: number;
   metadata: Record<string, unknown>;
+}
+
+export interface GetEnterpriseAccountOptions {
+  /** Pages the workspaces: how many to return, 1 to 500. Without `limit` and `offset`, every workspace is returned */
+  limit?: number;
+  /** Pages the workspaces: how many to skip */
+  offset?: number;
 }
 
 export interface EnterpriseWorkspaceSummary {
@@ -4341,6 +4356,7 @@ export interface EnterpriseWorkspaceSummary {
   verificationStatus: string | null;
   verificationType: string | null;
   tollFreeNumber: string | null;
+  /** The workspace's own balance; in pooled mode read the account's `poolBalance` */
   creditBalance: number;
 }
 
@@ -4432,6 +4448,10 @@ export interface EnterpriseWorkspace {
   delivered30d: number;
   failed30d: number;
   createdAt: string;
+  /** The externalId sent, when one was */
+  externalId?: string;
+  /** True when the externalId already named this workspace and nothing was created */
+  existing?: boolean;
 }
 
 export interface EnterpriseWorkspaceDetail {
@@ -4458,6 +4478,11 @@ export interface EnterpriseWorkspaceDetail {
 export interface CreateWorkspaceOptions {
   name: string;
   description?: string;
+  /**
+   * Your own id for the tenant. Creating again with the same externalId
+   * returns the workspace already made, with `existing: true`.
+   */
+  externalId?: string;
 }
 
 /**
@@ -4504,6 +4529,11 @@ export interface ProvisionVerificationOverrides {
 
 export interface ProvisionWorkspaceOptions {
   name: string;
+  /**
+   * Your own id for the tenant. Provisioning again with the same externalId
+   * returns the workspace already made, with `existing: true`.
+   */
+  externalId?: string;
   sourceWorkspaceId?: string;
   inheritWithNewNumber?: boolean;
   /**
@@ -4562,6 +4592,14 @@ export interface ProvisionWorkspaceResult {
     name: string;
     slug: string;
   };
+  externalId?: string;
+  /** True when the externalId already named this workspace and nothing was created */
+  existing?: boolean;
+  /** Set when a step failed after a number was bought or a key was made */
+  incomplete?: {
+    step: string;
+    error: string;
+  };
   verification?: {
     id: string;
     status: string;
@@ -4574,6 +4612,10 @@ export interface ProvisionWorkspaceResult {
     tollFreeNumber: string | null;
     inherited?: boolean;
     newNumber?: boolean;
+    /** True only when the carrier accepted the filing */
+    filed?: boolean;
+    /** Why the filing failed, when `filed` is false */
+    filingError?: string;
   };
   credits?: {
     balance: number;
@@ -4672,8 +4714,13 @@ export interface CreatedApiKey {
 }
 
 export interface WorkspaceCredits {
+  /** The workspace's own balance */
   balance: number;
   lifetimeCredits: number;
+  /** True when workspaces spend from a shared pool */
+  pooled?: true;
+  /** The pool's balance, in pooled credit mode */
+  poolBalance?: number;
 }
 
 export interface EnterpriseWebhook {
@@ -4897,6 +4944,8 @@ export interface BillingBreakdown {
 
 export interface BulkProvisionWorkspace {
   name: string;
+  /** Your own id for the tenant; an item whose externalId already names a workspace returns it with status `existing` */
+  externalId?: string;
   sourceWorkspaceId?: string;
   creditAmount?: number;
   creditSourceWorkspaceId?: string;
@@ -4904,9 +4953,10 @@ export interface BulkProvisionWorkspace {
 
 export interface BulkProvisionResultItem {
   name: string;
-  status: "success" | "partial" | "failed";
+  status: "success" | "partial" | "failed" | "existing";
   workspaceId?: string;
   slug?: string;
+  externalId?: string;
   warning?: string;
   error?: string;
 }
@@ -4917,6 +4967,7 @@ export interface BulkProvisionResult {
     total: number;
     succeeded: number;
     failed: number;
+    existing?: number;
   };
 }
 

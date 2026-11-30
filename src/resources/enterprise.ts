@@ -45,6 +45,7 @@ export interface VerificationSubmitInput {
 }
 import type {
   EnterpriseAccount,
+  GetEnterpriseAccountOptions,
   EnterpriseWorkspace,
   ListEnterpriseWorkspacesOptions,
   EnterpriseWorkspaceList,
@@ -111,6 +112,7 @@ class WorkspacesSubResource {
       body: {
         name: options.name,
         ...(options.description && { description: options.description }),
+        ...(options.externalId && { externalId: options.externalId }),
       },
     });
 
@@ -838,10 +840,15 @@ export class EnterpriseResource {
     this.credits = new CreditsSubResource(http);
   }
 
-  async getAccount(): Promise<EnterpriseAccount> {
+  async getAccount(options?: GetEnterpriseAccountOptions): Promise<EnterpriseAccount> {
+    const params = new URLSearchParams();
+    if (options?.limit !== undefined) params.set("limit", String(options.limit));
+    if (options?.offset !== undefined) params.set("offset", String(options.offset));
+    const query = params.toString();
+
     const response = await this.http.request<unknown>({
       method: "GET",
-      path: "/enterprise/account",
+      path: `/enterprise/account${query ? `?${query}` : ""}`,
     });
 
     return transformKeys<EnterpriseAccount>(response);
@@ -854,6 +861,9 @@ export class EnterpriseResource {
       name: options.name,
     };
 
+    if (options.externalId) {
+      body.externalId = options.externalId;
+    }
     if (options.sourceWorkspaceId) {
       body.sourceWorkspaceId = options.sourceWorkspaceId;
     }

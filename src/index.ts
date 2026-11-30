@@ -365,6 +365,7 @@ export type {
 // Types - Enterprise
 export type {
   EnterpriseAccount,
+  GetEnterpriseAccountOptions,
   EnterpriseWorkspaceSummary,
   EnterpriseWorkspace,
   ListEnterpriseWorkspacesOptions,
