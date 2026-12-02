@@ -2830,6 +2830,7 @@ export type WebhookEventType =
   | "number.failed"
   | "number.requirements_required"
   | "number.released"
+  | "number.health_changed"
   | "whatsapp_account.connected"
   | "whatsapp_account.failed"
   | "whatsapp_template.approved"

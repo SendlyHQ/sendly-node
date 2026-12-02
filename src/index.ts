@@ -187,6 +187,7 @@ export type {
   CallBilling,
   CallRecordingStatus,
   CallHangupClass,
+  CallEndReason,
   CallTranscriptLine,
   CallTransfer,
   CallForwarding,

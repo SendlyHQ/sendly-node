@@ -133,6 +133,24 @@ export type CallHangupClass =
   | (string & {});
 
 /**
+ * How a call ended on the phone network. More values may be added.
+ */
+export type CallEndReason =
+  | "completed"
+  | "busy"
+  | "declined"
+  | "no_answer"
+  | "unavailable"
+  | "invalid_number"
+  | "blocked"
+  | "rejected"
+  | "network_error"
+  | "cancelled"
+  | "not_placed"
+  | "ended"
+  | (string & {});
+
+/**
  * Why a transfer failed. `unknown` when no definite answer came back. More
  * values may be added.
  */
@@ -252,6 +270,20 @@ export interface Call {
    * is reported as `ended`.
    */
   hangupClass: CallHangupClass | null;
+  /**
+   * How the call ended on the phone network: `completed` (answered), `busy`,
+   * `declined`, `no_answer`, `unavailable`, `invalid_number`, `blocked`
+   * (refused by the called party's phone company, usually as suspected spam),
+   * `rejected`, `network_error`, `cancelled`, `not_placed` or `ended`.
+   * `null` while the call is live.
+   */
+  endReason?: CallEndReason | null;
+  /**
+   * The final response code the phone network sent when an outgoing call was
+   * not answered, such as 486 (busy), 480 (unavailable) or 608 (refused as
+   * suspected spam). `null` while live, once answered, or when none was received.
+   */
+  sipCode?: number | null;
   /**
    * Which kind of agent answered: `sendly`, or one of your own
    * (`custom_llm`, `sip`, `websocket`). `null` when no agent handled the call.
@@ -383,6 +415,8 @@ export interface CallForwarding {
     reason: string | null;
     messageId: string | null;
   } | null;
+  /** The forwarded phone's final SIP code when it did not answer, or `null` */
+  sipCode: number | null;
 }
 
 /**

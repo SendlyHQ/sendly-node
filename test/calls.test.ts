@@ -579,6 +579,24 @@ describe("Calls Resource", () => {
       },
     );
 
+    it("should carry endReason and sipCode on a call the network refused", async () => {
+      const blocked: Call = {
+        ...mockCompletedCall,
+        status: "failed",
+        answeredAt: null,
+        durationSecs: 0,
+        hangupClass: "destination_rejected",
+        endReason: "blocked",
+        sipCode: 608,
+      };
+      fetchMock.mockResolvedValue(mockFetchResponse(blocked));
+
+      const result = await client.calls.get(callId);
+
+      expect(result.endReason).toBe("blocked");
+      expect(result.sipCode).toBe(608);
+    });
+
     it("should percent-encode the id", async () => {
       fetchMock.mockResolvedValue(mockFetchResponse(mockCompletedCall));
 

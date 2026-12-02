@@ -1767,6 +1767,7 @@ const { data, pagination } = await sendly.calls.list({
 });
 for (const c of data) {
   console.log(`${c.to} ${c.durationSecs}s ${c.creditsCharged} credits ${c.hangupClass}`);
+  console.log(c.endReason, c.sipCode); // how it ended on the phone network, e.g. "busy" 486 or "blocked" 608
 }
 if (pagination.hasMore) {
   await sendly.calls.list({ status: 'completed', limit: 20, offset: 20 });
