@@ -1,5 +1,54 @@
 # @sendly/node
 
+## 4.9.0
+
+### Minor Changes
+
+- [#349](https://github.com/SendlyHQ/sendly/pull/349) [`213a911`](https://github.com/SendlyHQ/sendly/commit/213a911a9bc73d6bfcd8541764bca2280c88217c) Thanks [@sendly-live](https://github.com/sendly-live)! - Call notes and handover to a person, both in preview and off until switched on for a workspace.
+  - **Call notes.** `sendly.calls.summary(id)` returns `CallSummary` (`status`, `summary`, `callerIntent`, `outcome`, `nextSteps`, `sentiment`, `followUpAt`, `failureReason`, `completedAt`). `calls.get(id)` also carries `summary` and `handover` where the workspace has the preview. `sendly.voice.callSummaries.get()` and `.update({ enabled })` read and switch the workspace setting. Writing notes costs nothing. Until the preview is on, these answer 404 `call_summaries_not_enabled`. Calls a person answered have no transcript, so they get no notes.
+  - **Handover to a person.** Voice agents take `handover: { enabled, number, whenToHandOver }` on create and update (`null` removes it) and return it on reads. The agent puts the caller on hold, rings the number, briefs the person and connects the call once they press 1 or say yes; if nobody takes it, the agent offers a call back or a text. Sending `handover` before the preview is on is refused with 403 `handover_not_enabled`. The existing transfer (`tools.transferTo`, `calls.transfer`) is unchanged.
+  - **Webhooks.** `call.summarized` fires when notes are ready and `call.transferred` when a handover connects.
+  - **MCP.** New tools `get_call_summary`, `get_call_summary_settings` and `update_call_summary_settings` (180 tools); `create_voice_agent` and `update_voice_agent` take `handover`.
+  - Python, Ruby, Go, Java, .NET, PHP and Rust (9.2.0) have the same methods and fields, and the CLI adds `sendly calls summary`, `sendly voice call-summaries` and the `--handover`, `--handover-to` and `--handover-when` flags on `sendly voice agents create` and `update`.
+
+- [#349](https://github.com/SendlyHQ/sendly/pull/349) [`f0121f8`](https://github.com/SendlyHQ/sendly/commit/f0121f8a092bfa8f488128f4ff8bee187367362c) Thanks [@sendly-live](https://github.com/sendly-live)! - Embed sessions (preview): show a conversation, the inbox or the verification status inside your own app. `POST /embed/sessions` returns a short-lived signed token and a ready-to-frame URL per component. It answers `embed_not_enabled` (404) until embedded components are on for the workspace.
+  - Node: `sendly.embed.createSession({ components, allowedOrigins, contactPhone?, workspaceId?, expiresInMinutes?, readOnly?, theme? })` returns `EmbedSession` (`token`, `urls`, `expiresAt`, `testMode`, ...). `CreateEmbedSessionRequest`, `EmbedSession`, `EmbedComponent`, `EmbedTheme` and `EmbedThemeInput` are exported.
+  - MCP: the new `create_embed_session` tool (178 tools).
+
+- [#349](https://github.com/SendlyHQ/sendly/pull/349) [`da1259b`](https://github.com/SendlyHQ/sendly/commit/da1259b999077767bff265a6fdd3eebd16207b16) Thanks [@sendly-live](https://github.com/sendly-live)! - Add an agent in one request (preview). `POST /enterprise/agents` creates the agent's workspace, a hosted opt-in page, a toll-free number, the toll-free verification, and optionally an invitation and an API key, as a background run with per-step status. `GET /enterprise/agents/:id` returns each step's status and exact error. Leaving out `tollFreeNumber` buys a toll-free number, which costs money. The same `externalId` always returns the same onboarding, and restarts it from the failed step when it failed. Accounts need the feature turned on; until then both routes answer 403 `feature_disabled`.
+  - Node: `sendly.enterprise.agents.onboard(options, { idempotencyKey? })` and `sendly.enterprise.agents.get(id)` return `AgentOnboarding`. `OnboardAgentOptions`, `AgentBusinessDetails`, `AgentOnboarding`, `AgentOnboardingStep`, `AgentOnboardingStatus`, `AgentOnboardingStepName` and `AgentOnboardingStepStatus` are exported.
+  - MCP: the new `enterprise_onboard_agent` and `enterprise_get_agent_onboarding` tools (179 tools).
+  - CLI: `sendly enterprise agents onboard --external-id <id> --name <name> --business <file.json>` and `sendly enterprise agents get <id>`.
+
+- [#349](https://github.com/SendlyHQ/sendly/pull/349) [`98e7f7c`](https://github.com/SendlyHQ/sendly/commit/98e7f7c76bb1dc7978784e5b72bf4f7e79f6ace3) Thanks [@sendly-live](https://github.com/sendly-live)! - Click-to-call: place a call that a person takes instead of an AI agent.
+  - **Node SDK.** `calls.clickToCall({ to, connect: { type: "browser" } })` returns a `HumanCall` whose `join` (`token`, `url`, `expiresAt`) lets your own web app join the call for ten minutes. `connect: { type: "phone", number }` rings that phone first and dials `to` once it picks up. `from`, `record`, `maxDurationSecs`, `consent` and `metadata` are optional. `calls.joinToken(id)` gets a new join token for a browser call. `Call` gains `connect` (`type`, `number`, `answeredAt`) on click-to-call calls. New types: `CallConnect`, `CallConnectTarget`, `ClickToCallRequest`, `CallJoin`, `HumanCall`. New error codes: `human_calls_not_enabled` (404), `call_not_joinable` (409), `call_ended` (409).
+  - **MCP.** New `click_to_call` and `schedule_call` tools ring the user's own phone first, now or at a set time, then dial the other person; `cancel_scheduled_call` cancels a scheduled one (180 tools). There is no browser mode, so a join token never reaches the model.
+  - **CLI.** `sendly calls click-to-call --to <e164> --ring <your phone>` or `--browser`, and `sendly calls join-token <callId>`.
+  - The same calling hours (8am to 9pm in the recipient's local time), do-not-call list, lines and daily minutes apply as for any call, and a click-to-call call is charged at the phone call rate. Ringing your phone first uses two lines, so that call costs twice the rate from the moment the lead answers, and counts as two lines and twice its minutes toward the daily limit. Click-to-call is switched on workspace by workspace; until then these answer `human_calls_not_enabled` (404).
+  - **Scheduled calls.** Add `scheduledAt` (2 minutes to 30 days ahead) to a `connect: { type: "phone" }` call to ring your phone at that time: Node `calls.schedule({ to, connect, scheduledAt, remindBySms })`. The call comes back `scheduled` and nothing is dialled until then; every check runs again at that time, and one that fails ends the call `failed` or `cancelled` with a `hangupClass` naming it, never retried. `remindBySms` texts your phone a reminder if nobody picks up. `Call` gains `scheduledAt`; status `scheduled`; new hangup classes `schedule_cancelled`, `outside_calling_hours`, `do_not_call`, `insufficient_credits`, `lines_busy`, `daily_call_limit`, `calls_not_enabled`, `account_suspended`, `key_revoked`, `member_removed`, `permission_removed`.
+  - **Cancel and reschedule.** `POST /api/v1/calls/{id}/cancel` (`calls.cancel(id)`) and `PATCH /api/v1/calls/{id}` with `scheduledAt` (`calls.reschedule(id, scheduledAt)`). New error code `call_not_scheduled` (409) once the call has rung or ended. List waiting calls with `status=scheduled`.
+  - **Webhooks.** `call.scheduled` (scheduled or moved, with `scheduled_at`) and `call.schedule_cancelled` (ended before it rang, `hangup_class` says why).
+
+- [#352](https://github.com/SendlyHQ/sendly/pull/352) [`fd1931b`](https://github.com/SendlyHQ/sendly/commit/fd1931b989300e0e914860efbb48f2c8e50ceb35) Thanks [@sendly-live](https://github.com/sendly-live)! - How a call ended on the phone network, and the health of each calling number.
+  - **`Call.endReason` and `Call.sipCode`.** `endReason` says how the call ended on the phone network: `completed`, `busy`, `declined`, `no_answer`, `unavailable`, `invalid_number`, `blocked` (the called party's phone company refused it, usually as suspected spam), `rejected`, `network_error`, `cancelled`, `not_placed` or `ended`; `null` while the call is live. `sipCode` is the network's final response code when an outgoing call was not answered, such as 486, 480 or 608. Call webhooks carry them as `end_reason` and `sip_code`. `CallEndReason` is exported.
+  - **Webhooks.** `number.health_changed` (preview, behind the `number_health` flag) fires when a calling number moves between `healthy`, `at_risk` and `likely_flagged`, judged from its last 3 days of outbound calls, with `reasons` and the `window` stats.
+  - **MCP.** `list_calls` and `get_call` describe `endReason` and `sipCode`.
+  - Python, Ruby, Go, Java, .NET, PHP and Rust (9.2.0) have the same fields and the new webhook event, and `sendly calls get` shows the end reason and SIP code.
+
+- [#349](https://github.com/SendlyHQ/sendly/pull/349) [`aa01ef8`](https://github.com/SendlyHQ/sendly/commit/aa01ef8e6809019142218e4850ca138d9f6783c0) Thanks [@sendly-live](https://github.com/sendly-live)! - Forward a number's calls to another phone, with voicemail and a text back for callers nobody answers. Call forwarding is switched on workspace by workspace; until it is on, these return `forwarding_not_enabled` (404).
+  - Node: `sendly.voice.numbers.getForwarding(number)`, `setForwarding(number, { forwardTo, ringTimeoutSecs?, callerId?, voicemail?, missedCallText? }, options?)` and `deleteForwarding(number, options?)`. `VoiceMode` gains `forward`, `Call` gains `forwarding` (`to`, `outcome`, `voicemailTaken`, `missedCallText`), and the webhook event types gain `call.forwarded`, `call.missed` and `call.voicemail`. `VoiceForwarding`, `SetVoiceForwardingRequest` and `CallForwarding` are exported.
+  - MCP: the new `get_number_forwarding`, `set_number_forwarding` and `remove_number_forwarding` tools (180 tools).
+
+### Patch Changes
+
+- [#350](https://github.com/SendlyHQ/sendly/pull/350) [`f8f78f1`](https://github.com/SendlyHQ/sendly/commit/f8f78f1e1d71aec91757be8e2befad98eb4bc474) Thanks [@sendly-live](https://github.com/sendly-live)! - Calling guardrails, a per-workspace switch that is off by default, add three refusals to placing a call. The SDKs already handle them: `rate_limit_exceeded` is retried after `retryAfter`, and `daily_call_limit` is final.
+  - `429 rate_limit_exceeded` with `limit` `calls_per_second` or `concurrent_dials` and `retryAfter`, when calls go out faster than the workspace allows.
+  - `429 daily_call_limit` with `limit` `from_number` and `retryAt`, when the `from` number has placed its calls for the UTC day.
+  - `422 outside_calling_hours` also covers the recipient state's stricter calling hours.
+  - Node: the error's `limit` type adds `from_number`, `calls_per_second` and `concurrent_dials`.
+  - MCP: `create_call` and `click_to_call` describe the new refusals.
+  - Python, Go, Java and .NET document them on their call errors, and the CLI explains both with a hint.
+
 ## 4.8.0
 
 ### Minor Changes
