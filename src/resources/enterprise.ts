@@ -92,6 +92,9 @@ import type {
   UpdateQuotaOptions,
   GenerateBusinessPageOptions,
   GenerateBusinessPageResponse,
+  OnboardAgentOptions,
+  AgentOnboarding,
+  IdempotentRequestOptions,
 } from "../types";
 
 class WorkspacesSubResource {
@@ -834,6 +837,58 @@ class BillingSubResource {
   }
 }
 
+class AgentsSubResource {
+  private readonly http: HttpClient;
+
+  constructor(http: HttpClient) {
+    this.http = http;
+  }
+
+  /**
+   * Add an agent in one request: their workspace, a hosted opt-in page, a
+   * toll-free number (bought, which costs money, unless the workspace already
+   * has one), the toll-free verification, and optionally an invitation and
+   * an API key. Runs in the background; read progress with `get`.
+   *
+   * The same `externalId` always returns the same onboarding, and restarts it
+   * from the failed step when it failed.
+   */
+  async onboard(
+    options: OnboardAgentOptions,
+    requestOptions?: IdempotentRequestOptions,
+  ): Promise<AgentOnboarding> {
+    if (!options.externalId || options.externalId.trim().length === 0) {
+      throw new Error("externalId is required");
+    }
+    if (!options.name || options.name.trim().length === 0) {
+      throw new Error("name is required");
+    }
+    const response = await this.http.request<unknown>({
+      method: "POST",
+      path: "/enterprise/agents",
+      idempotencyKey: requestOptions?.idempotencyKey,
+      body: { ...options },
+    });
+    return response as AgentOnboarding;
+  }
+
+  /**
+   * Read an onboarding: each step's status and, for a failed step, the exact
+   * error. The first read after the `api_key` step completes carries the
+   * key's secret in `apiKey.key`.
+   */
+  async get(onboardingId: string): Promise<AgentOnboarding> {
+    if (!onboardingId) {
+      throw new Error("onboardingId is required");
+    }
+    const response = await this.http.request<unknown>({
+      method: "GET",
+      path: `/enterprise/agents/${encodeURIComponent(onboardingId)}`,
+    });
+    return response as AgentOnboarding;
+  }
+}
+
 export class EnterpriseResource {
   private readonly http: HttpClient;
   public readonly workspaces: WorkspacesSubResource;
@@ -842,9 +897,11 @@ export class EnterpriseResource {
   public readonly settings: SettingsSubResource;
   public readonly billing: BillingSubResource;
   public readonly credits: CreditsSubResource;
+  public readonly agents: AgentsSubResource;
 
   constructor(http: HttpClient) {
     this.http = http;
+    this.agents = new AgentsSubResource(http);
     this.workspaces = new WorkspacesSubResource(http);
     this.webhooks = new WebhooksSubResource(http);
     this.analytics = new AnalyticsSubResource(http);

@@ -189,7 +189,14 @@ export type {
   CallHangupClass,
   CallTranscriptLine,
   CallTransfer,
+  CallForwarding,
   CallTransferFailureReason,
+  CallConnect,
+  CallConnectTarget,
+  CallJoin,
+  ClickToCallRequest,
+  ScheduleCallRequest,
+  HumanCall,
   TransferCallRequest,
   CallConsent,
   CallConsentType,
@@ -197,6 +204,10 @@ export type {
   ListCallsOptions,
   CallListResponse,
   CallRecording,
+  CallSummary,
+  CallSummaryStatus,
+  CallSummarySentiment,
+  CallHandover,
 } from "./resources/calls";
 
 // Types - Voice configuration (numbers, agents, voices)
@@ -240,7 +251,24 @@ export type {
   VoiceDoNotCallListResponse,
   AddVoiceDoNotCallRequest,
   RemovedVoiceDoNotCallEntry,
+  VoiceForwarding,
+  VoiceForwardingCallerId,
+  SetVoiceForwardingRequest,
+  VoiceAgentHandover,
+  VoiceAgentHandoverInput,
+  VoiceCallSummarySettings,
 } from "./resources/voice";
+
+// Types - Embed (Sendly components inside your app)
+export type {
+  EmbedComponent,
+  EmbedAppearance,
+  EmbedRadius,
+  EmbedThemeInput,
+  EmbedTheme,
+  CreateEmbedSessionRequest,
+  EmbedSession,
+} from "./resources/embed";
 
 // Types - Links (URL shortening)
 export type {
@@ -429,6 +457,13 @@ export type {
   UpdateQuotaOptions,
   GenerateBusinessPageOptions,
   GenerateBusinessPageResponse,
+  AgentBusinessDetails,
+  OnboardAgentOptions,
+  AgentOnboarding,
+  AgentOnboardingStatus,
+  AgentOnboardingStep,
+  AgentOnboardingStepName,
+  AgentOnboardingStepStatus,
 } from "./types";
 
 // Types - Conversations

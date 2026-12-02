@@ -2339,6 +2339,12 @@ export type SendlyErrorCode =
   | "call_not_transferable"
   /** A transfer is already under way, or the call has had 3 transfer attempts (HTTP 409) */
   | "transfer_in_progress"
+  /** Calls you take yourself (`calls.clickToCall`) are not switched on for the workspace (HTTP 404) */
+  | "human_calls_not_enabled"
+  /** The call was not placed with `connect` type `browser`, so it has no join token (HTTP 409) */
+  | "call_not_joinable"
+  /** The call has already ended (HTTP 409) */
+  | "call_ended"
   | "forbidden"
   | "invalid_idempotency_key"
   | "idempotency_key_mismatch"
@@ -2823,6 +2829,13 @@ export type WebhookEventType =
   | "call.started"
   | "call.completed"
   | "call.recording.ready"
+  | "call.scheduled"
+  | "call.schedule_cancelled"
+  | "call.forwarded"
+  | "call.missed"
+  | "call.voicemail"
+  | "call.summarized"
+  | "call.transferred"
   | "short_code.action_required"
   | "short_code.rejected"
   | "short_code.filed"
@@ -5049,6 +5062,118 @@ export interface GenerateBusinessPageResponse {
   slug: string;
   url: string;
   pageId: string;
+}
+
+/**
+ * The agent's business details. They fill the hosted opt-in page and the
+ * toll-free verification.
+ */
+export interface AgentBusinessDetails {
+  /** The legal business name, as registered with the IRS. */
+  businessName: string;
+  doingBusinessAs?: string;
+  /** A live website that describes the business. */
+  website: string;
+  address: {
+    street: string;
+    address2?: string;
+    city: string;
+    /** A US state name or its two-letter code. */
+    state: string;
+    zip: string;
+    /** An ISO country code. Defaults to `US`. */
+    country?: string;
+  };
+  contact: {
+    firstName: string;
+    lastName: string;
+    email: string;
+    /** In E.164 format. */
+    phone: string;
+  };
+  /** For a US business, an EIN as `12-3456789`. */
+  brn: string;
+  brnType?: string;
+  brnCountry?: string;
+  entityType?: VerificationEntityType;
+  /** Such as `Insurance Services`. */
+  useCase: string;
+  useCaseSummary: string;
+  sampleMessages: string;
+  /** Left out, it describes the hosted opt-in page the onboarding creates. */
+  optInWorkflow?: string;
+  monthlyVolume?: string;
+  additionalInformation?: string;
+  ageGatedContent?: boolean;
+}
+
+export interface OnboardAgentOptions {
+  /** Your id for the agent. The same id always returns the same onboarding. */
+  externalId: string;
+  /** The new workspace's name, such as the agent's name. */
+  name: string;
+  business: AgentBusinessDetails;
+  /**
+   * A toll-free number the agent's workspace already holds on its
+   * verification. Left out, a toll-free number is bought (which costs money).
+   */
+  tollFreeNumber?: string;
+  invite?: {
+    email: string;
+    role?: "admin" | "member" | "viewer";
+    sendEmail?: boolean;
+  };
+  apiKey?: {
+    name?: string;
+    type?: "test" | "live";
+  };
+}
+
+export type AgentOnboardingStatus = "queued" | "running" | "completed" | "failed";
+
+export type AgentOnboardingStepName =
+  | "workspace"
+  | "opt_in_page"
+  | "phone_number"
+  | "verification"
+  | "invitation"
+  | "api_key";
+
+export type AgentOnboardingStepStatus = "pending" | "running" | "completed" | "skipped" | "failed";
+
+export interface AgentOnboardingStep {
+  name: AgentOnboardingStepName;
+  status: AgentOnboardingStepStatus;
+  startedAt: string | null;
+  completedAt: string | null;
+  error: { code: string; message: string } | null;
+}
+
+export interface AgentOnboarding {
+  /** The onboarding's id, `onb_` and 32 hex characters. */
+  id: string;
+  externalId: string;
+  status: AgentOnboardingStatus;
+  workspaceId: string | null;
+  optInPageUrl: string | null;
+  tollFreeNumber: string | null;
+  verificationId: string | null;
+  verificationStatus: string | null;
+  invitationId: string | null;
+  inviteAcceptUrl: string | null;
+  apiKey: {
+    keyId: string;
+    name: string | null;
+    keyPrefix: string | null;
+    type: string | null;
+    /** Only on the first read after the `api_key` step completes. */
+    key?: string;
+  } | null;
+  steps: AgentOnboardingStep[];
+  error: { step: AgentOnboardingStepName; code: string; message: string } | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
 }
 
 export interface UploadVerificationDocumentOptions {

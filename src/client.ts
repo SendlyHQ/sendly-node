@@ -27,6 +27,7 @@ import { RcsResource } from "./resources/rcs";
 import { ShortCodesResource } from "./resources/shortCodes";
 import { CallsResource } from "./resources/calls";
 import { VoiceResource } from "./resources/voice";
+import { EmbedResource } from "./resources/embed";
 
 const DEFAULT_BASE_URL = "https://sendly.live/api/v1";
 const DEFAULT_TIMEOUT = 30000;
@@ -534,6 +535,21 @@ export class Sendly {
    */
   public readonly voice: VoiceResource;
 
+  /**
+   * Embed API resource: Sendly components inside your own app
+   *
+   * @example
+   * ```typescript
+   * const session = await sendly.embed.createSession({
+   *   components: ['conversation'],
+   *   contactPhone: '+15555550123',
+   *   allowedOrigins: ['https://crm.example.com'],
+   * });
+   * // <iframe src={session.urls.conversation} />
+   * ```
+   */
+  public readonly embed: EmbedResource;
+
   private readonly http: HttpClient;
   private readonly config: Required<Pick<SendlyConfig, "apiKey" | "baseUrl" | "timeout" | "maxRetries">> & Pick<SendlyConfig, "organizationId">;
 
@@ -601,6 +617,7 @@ export class Sendly {
     this.shortCodes = new ShortCodesResource(this.http);
     this.calls = new CallsResource(this.http);
     this.voice = new VoiceResource(this.http);
+    this.embed = new EmbedResource(this.http);
   }
 
   /**

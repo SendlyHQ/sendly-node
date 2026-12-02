@@ -29,8 +29,67 @@ import { ValidationError } from "../errors";
  * - `none` - not answered; always the mode when voice is off
  * - `ring_dashboard` - rings the team in the dashboard
  * - `agent` - an AI agent answers
+ * - `forward` - rings the phone set with {@link VoiceNumbersResource.setForwarding}
  */
-export type VoiceMode = "none" | "ring_dashboard" | "agent";
+export type VoiceMode = "none" | "ring_dashboard" | "agent" | "forward";
+
+/**
+ * The caller ID a forwarded call shows: `caller` shows the person calling
+ * where the carrier network allows it, `number` always shows your number.
+ */
+export type VoiceForwardingCallerId = "caller" | "number";
+
+/**
+ * Where a number forwards its calls, and what happens when nobody answers.
+ */
+export interface VoiceForwarding {
+  /** Always `"voice_forwarding"` */
+  object: "voice_forwarding";
+  /** The forwarding number's id */
+  numberId: string;
+  /** The forwarding number in E.164 */
+  phoneNumber: string;
+  /** True while calls are being forwarded (`voiceMode` is `forward`) */
+  active: boolean;
+  /** The phone that rings, in E.164 */
+  forwardTo: string;
+  /** Seconds the phone rings before the call counts as missed */
+  ringTimeoutSecs: number;
+  /** The caller ID the forwarded call shows */
+  callerId: VoiceForwardingCallerId;
+  /** Voicemail for a caller nobody answered */
+  voicemail: { enabled: boolean; greeting: string | null };
+  /** The text sent back to a caller nobody answered */
+  missedCallText: { enabled: boolean; body: string | null };
+  /** ISO 8601 */
+  createdAt: string;
+  /** ISO 8601 */
+  updatedAt: string;
+}
+
+/**
+ * Request for {@link VoiceNumbersResource.setForwarding}. Fields left out
+ * take their defaults.
+ */
+export interface SetVoiceForwardingRequest {
+  /** The US or Canadian phone to ring, in E.164 */
+  forwardTo: string;
+  /**
+   * Seconds to ring, 10 to 60. Keep it shorter than the time the phone
+   * takes to send calls to its own voicemail.
+   * @default 25
+   */
+  ringTimeoutSecs?: number;
+  /** @default "caller" */
+  callerId?: VoiceForwardingCallerId;
+  /** Voicemail is on by default; `greeting: null` uses the default greeting */
+  voicemail?: { enabled?: boolean; greeting?: string | null };
+  /**
+   * Off by default. Sent from the forwarding number only when it may send
+   * SMS and the caller has not opted out; costs normal SMS credits.
+   */
+  missedCallText?: { enabled?: boolean; body?: string | null };
+}
 
 /**
  * A street address registered for emergency calls.
@@ -181,6 +240,40 @@ export interface VoiceAgentTools {
    * the agent prepares a reply. Defaults to `false`.
    */
   backgroundAudio?: boolean;
+}
+
+/**
+ * A warm handover to a person (preview). The agent puts the caller on hold,
+ * rings `number`, briefs the person in a sentence or two, and connects them
+ * once they press 1 or say yes. If they don't take the call, the agent goes
+ * back to the caller and offers a call back or a text. Only `sendly` agents
+ * on phone calls hand over.
+ */
+export interface VoiceAgentHandover {
+  /** Whether the agent hands callers to a person */
+  enabled: boolean;
+  /** The person's US or Canadian number, in E.164; `null` when none is set */
+  number: string | null;
+  /** When to hand over, besides the caller asking for a person (up to 1,000 characters) */
+  whenToHandOver: string;
+}
+
+/**
+ * Handover settings to set. `number` is required while `enabled` is `true`.
+ */
+export interface VoiceAgentHandoverInput {
+  enabled?: boolean;
+  number?: string | null;
+  whenToHandOver?: string;
+}
+
+/**
+ * The workspace's call summaries setting (preview).
+ */
+export interface VoiceCallSummarySettings {
+  object: "voice_call_summary_settings";
+  /** Whether AI notes are written after each answered call. Off by default. */
+  enabled: boolean;
 }
 
 /**
@@ -381,6 +474,8 @@ export interface VoiceAgent {
   instructions: string;
   /** What the agent may do on a call */
   tools: VoiceAgentTools;
+  /** The agent's handover to a person; present only once one has been set (preview) */
+  handover?: VoiceAgentHandover;
   /** True when the agent holds its own scoped sending key, so `tools.sendSms` can send */
   canSendSms: boolean;
   /** Calls this agent has handled */
@@ -432,6 +527,8 @@ export interface CreateVoiceAgentRequest {
   instructions?: string;
   /** What the agent may do on a call. `sendSms` defaults to `true`, `transferTo` to `null`, `backgroundAudio` to `false`. */
   tools?: Partial<VoiceAgentTools>;
+  /** Hand callers to a person (preview: 403 `handover_not_enabled` until it is on) */
+  handover?: VoiceAgentHandoverInput | null;
   /**
    * Who answers the call. One of your own (`custom_llm`, `sip`,
    * `websocket`) needs the workspace's bring-your-own-agent feature and a
@@ -462,6 +559,8 @@ export interface UpdateVoiceAgentRequest {
   instructions?: string;
   /** Tool settings to change */
   tools?: Partial<VoiceAgentTools>;
+  /** Handover settings to change; `null` removes the handover (preview) */
+  handover?: VoiceAgentHandoverInput | null;
   /**
    * Switch who answers the call. Switching to one of your own needs a
    * `connection`; switching to `sendly` removes the connection and the
@@ -693,6 +792,7 @@ function agentBody(request: UpdateVoiceAgentRequest): Record<string, unknown> {
       instructions: request.instructions,
     }),
     ...(request.tools !== undefined && { tools: request.tools }),
+    ...(request.handover !== undefined && { handover: request.handover }),
     ...(request.kind !== undefined && { kind: request.kind }),
     ...(request.connection !== undefined && {
       connection: request.connection,
@@ -865,6 +965,94 @@ class VoiceNumbersResource {
         zip: request.zip,
         ...(request.country !== undefined && { country: request.country }),
       },
+    });
+  }
+
+  /**
+   * Retrieve where a number forwards its calls. Requires the `calls:read`
+   * scope and call forwarding switched on for the workspace.
+   *
+   * @param number - The number's id or its E.164 phone number
+   *
+   * @example
+   * ```typescript
+   * const fwd = await sendly.voice.numbers.getForwarding('+15555550188');
+   * console.log(fwd.forwardTo, fwd.active);
+   * ```
+   *
+   * @throws {SendlyError} `forwarding_not_enabled` (404) / `number_not_found` (404) / `forwarding_not_found` (404)
+   */
+  async getForwarding(number: string): Promise<VoiceForwarding> {
+    return this.http.request<VoiceForwarding>({
+      method: "GET",
+      path: `${numberPath(number)}/forwarding`,
+    });
+  }
+
+  /**
+   * Forward a number's calls to another phone, with voicemail and a
+   * missed-call text for callers nobody answers. Saving turns forwarding on.
+   * Requires the `calls:write` scope and a live API key.
+   *
+   * @param number - The number's id or its E.164 phone number
+   * @param request - The forwarding settings; `forwardTo` is required
+   * @param options - Optional idempotency key
+   *
+   * @example
+   * ```typescript
+   * await sendly.voice.numbers.setForwarding('+15555550188', {
+   *   forwardTo: '+15555550199',
+   *   ringTimeoutSecs: 20,
+   *   voicemail: { enabled: true },
+   *   missedCallText: { enabled: true },
+   * });
+   * ```
+   *
+   * @throws {ValidationError} If `number` or `forwardTo` is missing
+   * @throws {SendlyError} `invalid_request` (400) / `invalid_forward_to` (400)
+   * @throws {SendlyError} `forwarding_not_enabled` (404) / `number_not_found` (404)
+   */
+  async setForwarding(
+    number: string,
+    request: SetVoiceForwardingRequest,
+    options?: IdempotentRequestOptions,
+  ): Promise<VoiceForwarding> {
+    const path = `${numberPath(number)}/forwarding`;
+    if (!request || typeof request !== "object") {
+      throw new ValidationError("Forwarding settings are required");
+    }
+    requireText(request.forwardTo, "A 'forwardTo' phone number is required");
+
+    return this.http.request<VoiceForwarding>({
+      method: "PUT",
+      path,
+      idempotencyKey: options?.idempotencyKey,
+      body: {
+        forwardTo: request.forwardTo,
+        ...(request.ringTimeoutSecs !== undefined && { ringTimeoutSecs: request.ringTimeoutSecs }),
+        ...(request.callerId !== undefined && { callerId: request.callerId }),
+        ...(request.voicemail !== undefined && { voicemail: request.voicemail }),
+        ...(request.missedCallText !== undefined && { missedCallText: request.missedCallText }),
+      },
+    });
+  }
+
+  /**
+   * Stop forwarding a number's calls and remove its settings. A number that
+   * was forwarding goes back to ringing the dashboard. Requires the
+   * `calls:write` scope and a live API key.
+   *
+   * @param number - The number's id or its E.164 phone number
+   * @param options - Optional idempotency key
+   * @returns The number after the change
+   *
+   * @throws {SendlyError} `forwarding_not_enabled` (404) / `number_not_found` (404) / `forwarding_not_found` (404)
+   */
+  async deleteForwarding(number: string, options?: IdempotentRequestOptions): Promise<VoiceNumber> {
+    return this.http.request<VoiceNumber>({
+      method: "DELETE",
+      path: `${numberPath(number)}/forwarding`,
+      idempotencyKey: options?.idempotencyKey,
     });
   }
 }
@@ -1235,6 +1423,62 @@ class VoiceDoNotCallResource {
   }
 }
 
+class VoiceCallSummariesResource {
+  private readonly http: HttpClient;
+
+  constructor(http: HttpClient) {
+    this.http = http;
+  }
+
+  /**
+   * Read whether the workspace gets AI notes after each answered call.
+   * Requires the `calls:read` scope. Preview: responds
+   * `404 call_summaries_not_enabled` until it is on.
+   *
+   * @example
+   * ```typescript
+   * const { enabled } = await sendly.voice.callSummaries.get();
+   * ```
+   */
+  async get(): Promise<VoiceCallSummarySettings> {
+    return this.http.request<VoiceCallSummarySettings>({
+      method: "GET",
+      path: "/voice/call-summaries",
+    });
+  }
+
+  /**
+   * Switch AI notes after each answered call on or off. Writing them costs
+   * nothing. Requires the `calls:write` scope, a live key, and a role that
+   * can change settings.
+   *
+   * @param request - `enabled`
+   * @param options - Optional idempotency key
+   *
+   * @example
+   * ```typescript
+   * await sendly.voice.callSummaries.update({ enabled: true });
+   * ```
+   *
+   * @throws {ValidationError} If `enabled` is not a boolean
+   */
+  async update(
+    request: { enabled: boolean },
+    options?: IdempotentRequestOptions,
+  ): Promise<VoiceCallSummarySettings> {
+    if (typeof request?.enabled !== "boolean") {
+      throw new ValidationError("'enabled' must be true or false");
+    }
+
+    return this.http.request<VoiceCallSummarySettings>({
+      method: "PATCH",
+      path: "/voice/call-summaries",
+      idempotencyKey: options?.idempotencyKey,
+      body: { enabled: request.enabled },
+    });
+  }
+}
+
 /**
  * Voice resource - configure numbers, AI agents and voices for phone calls.
  *
@@ -1284,10 +1528,16 @@ export class VoiceResource {
    */
   public readonly doNotCall: VoiceDoNotCallResource;
 
+  /**
+   * Whether AI notes are written after each answered call (preview).
+   */
+  public readonly callSummaries: VoiceCallSummariesResource;
+
   constructor(http: HttpClient) {
     this.numbers = new VoiceNumbersResource(http);
     this.agents = new VoiceAgentsResource(http);
     this.voices = new VoiceVoicesResource(http);
     this.doNotCall = new VoiceDoNotCallResource(http);
+    this.callSummaries = new VoiceCallSummariesResource(http);
   }
 }

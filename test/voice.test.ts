@@ -16,6 +16,7 @@ import type {
   VoiceAgent,
   VoiceAgentListResponse,
   VoiceListResponse,
+  VoiceForwarding,
   VoiceNumber,
   VoiceNumberListResponse,
   VoiceDoNotCallEntry,
@@ -318,6 +319,128 @@ describe("Voice Resource", () => {
         expect((error as SendlyError).statusCode).toBe(400);
       }
       expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("numbers forwarding", () => {
+    const mockForwarding: VoiceForwarding = {
+      object: "voice_forwarding",
+      numberId,
+      phoneNumber,
+      active: true,
+      forwardTo: "+15555550199",
+      ringTimeoutSecs: 20,
+      callerId: "caller",
+      voicemail: { enabled: true, greeting: null },
+      missedCallText: { enabled: true, body: null },
+      createdAt: "2026-12-01T10:00:00.000Z",
+      updatedAt: "2026-12-01T10:00:00.000Z",
+    };
+
+    it("should GET a number's forwarding", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse(mockForwarding));
+
+      const result = await client.voice.numbers.getForwarding(phoneNumber);
+
+      expect(result).toEqual(mockForwarding);
+      expect(methodOfCall(fetchMock, 0)).toBe("GET");
+      expect(urlOfCall(fetchMock, 0).pathname).toMatch(
+        /\/v1\/voice\/numbers\/%2B15555550188\/forwarding$/,
+      );
+    });
+
+    it("should PUT only the given settings with camelCase keys", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse(mockForwarding));
+
+      await client.voice.numbers.setForwarding(
+        numberId,
+        {
+          forwardTo: "+15555550199",
+          ringTimeoutSecs: 20,
+          missedCallText: { enabled: true },
+        },
+        { idempotencyKey: "fwd-0188" },
+      );
+
+      expect(methodOfCall(fetchMock, 0)).toBe("PUT");
+      expect(urlOfCall(fetchMock, 0).pathname).toMatch(
+        new RegExp(`/v1/voice/numbers/${numberId}/forwarding$`),
+      );
+      expect(bodyOfCall(fetchMock, 0)).toEqual({
+        forwardTo: "+15555550199",
+        ringTimeoutSecs: 20,
+        missedCallText: { enabled: true },
+      });
+      expect(keyOfCall(fetchMock, 0)).toBe("fwd-0188");
+    });
+
+    it("should reject a missing forwardTo or number locally", async () => {
+      await expect(
+        client.voice.numbers.setForwarding(numberId, { forwardTo: " " }),
+      ).rejects.toThrow(ValidationError);
+      await expect(
+        client.voice.numbers.setForwarding("", { forwardTo: "+15555550199" }),
+      ).rejects.toThrow(ValidationError);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("should surface invalid_forward_to on 400", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse(
+          {
+            error: "invalid_forward_to",
+            message: "Forward calls to a phone other than this number.",
+          },
+          400,
+        ),
+      );
+
+      try {
+        await client.voice.numbers.setForwarding(numberId, {
+          forwardTo: phoneNumber,
+        });
+        expect.fail("should have thrown");
+      } catch (error) {
+        expect((error as SendlyError).code).toBe("invalid_forward_to");
+        expect((error as SendlyError).statusCode).toBe(400);
+      }
+    });
+
+    it("should DELETE forwarding and return the number", async () => {
+      const ringing: VoiceNumber = {
+        ...mockNumber,
+        voiceMode: "ring_dashboard",
+        agentId: null,
+      };
+      fetchMock.mockResolvedValue(mockFetchResponse(ringing));
+
+      const result = await client.voice.numbers.deleteForwarding(phoneNumber);
+
+      expect(result).toEqual(ringing);
+      expect(methodOfCall(fetchMock, 0)).toBe("DELETE");
+      expect(urlOfCall(fetchMock, 0).pathname).toMatch(
+        /\/v1\/voice\/numbers\/%2B15555550188\/forwarding$/,
+      );
+    });
+
+    it("should surface forwarding_not_enabled on 404", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse(
+          {
+            error: "forwarding_not_enabled",
+            message: "Call forwarding is not available for this workspace.",
+          },
+          404,
+        ),
+      );
+
+      try {
+        await noRetryClient.voice.numbers.getForwarding(numberId);
+        expect.fail("should have thrown");
+      } catch (error) {
+        expect((error as SendlyError).code).toBe("forwarding_not_enabled");
+        expect((error as SendlyError).statusCode).toBe(404);
+      }
     });
   });
 
@@ -1053,6 +1176,84 @@ describe("Voice Resource", () => {
       const err = await noRetryClient.voice.doNotCall.remove("+15555550123").catch((e) => e);
       expect(err).toBeInstanceOf(SendlyError);
       expect(err.code).toBe("do_not_call_entry_not_found");
+    });
+  });
+
+  describe("callSummaries", () => {
+    it("reads the setting", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse({ object: "voice_call_summary_settings", enabled: false }),
+      );
+
+      const out = await client.voice.callSummaries.get();
+
+      expect(out.enabled).toBe(false);
+      expect(methodOfCall(fetchMock, 0)).toBe("GET");
+      expect(urlOfCall(fetchMock, 0).pathname).toBe("/api/v1/voice/call-summaries");
+    });
+
+    it("switches it on with PATCH and an idempotency key", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse({ object: "voice_call_summary_settings", enabled: true }),
+      );
+
+      const out = await client.voice.callSummaries.update({ enabled: true }, { idempotencyKey: "summaries-on" });
+
+      expect(out.enabled).toBe(true);
+      expect(methodOfCall(fetchMock, 0)).toBe("PATCH");
+      expect(bodyOfCall(fetchMock, 0)).toEqual({ enabled: true });
+      expect(keyOfCall(fetchMock, 0)).toBe("summaries-on");
+    });
+
+    it("rejects a non-boolean locally", async () => {
+      await expect(
+        client.voice.callSummaries.update({ enabled: "yes" as unknown as boolean }),
+      ).rejects.toThrow(ValidationError);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("surfaces call_summaries_not_enabled on 404", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse(
+          { error: "call_summaries_not_enabled", message: "Call summaries aren't switched on for this workspace yet." },
+          404,
+        ),
+      );
+
+      const err = await noRetryClient.voice.callSummaries.get().catch((e) => e);
+      expect(err).toBeInstanceOf(SendlyError);
+      expect(err.code).toBe("call_summaries_not_enabled");
+    });
+  });
+
+  describe("agent handover", () => {
+    it("sends handover on update and reads it back", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse({
+          agent: {
+            id: "agent_1",
+            object: "voice_agent",
+            name: "Front desk",
+            handover: { enabled: true, number: "+15125550142", whenToHandOver: "billing questions" },
+          },
+        }),
+      );
+
+      await client.voice.agents.update("agent_1", {
+        handover: { enabled: true, number: "+15125550142", whenToHandOver: "billing questions" },
+      });
+
+      expect(bodyOfCall(fetchMock, 0)).toEqual({
+        handover: { enabled: true, number: "+15125550142", whenToHandOver: "billing questions" },
+      });
+    });
+
+    it("sends null to remove the handover", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse({ agent: { id: "agent_1", object: "voice_agent" } }));
+
+      await client.voice.agents.update("agent_1", { handover: null });
+
+      expect(bodyOfCall(fetchMock, 0)).toEqual({ handover: null });
     });
   });
 });

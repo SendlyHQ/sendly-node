@@ -16,6 +16,7 @@ import type {
   Call,
   CallListResponse,
   CallRecording,
+  HumanCall,
 } from "../src/resources/calls";
 
 function urlOfCall(fetchMock: ReturnType<typeof vi.fn>, index: number): URL {
@@ -703,6 +704,339 @@ describe("Calls Resource", () => {
     });
   });
 
+  describe("clickToCall()", () => {
+    const join = {
+      token: "join-token-placeholder",
+      url: "wss://voice.example.com",
+      expiresAt: "2026-09-12T14:13:11.000Z",
+    };
+    const browserCall: HumanCall = {
+      ...mockRingingCall,
+      handledBy: "dashboard",
+      agentId: null,
+      agentKind: null,
+      callerName: "Dana",
+      connect: { type: "browser", number: null, answeredAt: null },
+      join,
+    };
+    const phoneCall: HumanCall = {
+      ...browserCall,
+      connect: { type: "phone", number: "+15555550142", answeredAt: null },
+      join: null,
+    };
+
+    it("should place a browser call and return the join token", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse(browserCall, 201));
+
+      const result = await client.calls.clickToCall({
+        to: "+15555550123",
+        connect: { type: "browser", name: "Dana" },
+        metadata: { leadId: "lead_8812" },
+      });
+
+      expect(result.join).toEqual(join);
+      expect(result.connect).toEqual({ type: "browser", number: null, answeredAt: null });
+      expect(urlOfCall(fetchMock, 0).pathname).toBe("/api/v1/calls");
+      expect(bodyOfCall(fetchMock, 0)).toEqual({
+        to: "+15555550123",
+        connect: { type: "browser", name: "Dana" },
+        metadata: { leadId: "lead_8812" },
+      });
+      expect(keyOfCall(fetchMock, 0)).toBeTruthy();
+    });
+
+    it("should ring your own phone first and send only the keys that were given", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse(phoneCall, 201));
+
+      const result = await client.calls.clickToCall(
+        {
+          to: "+15555550123",
+          connect: { type: "phone", number: "+15555550142" },
+          from: "+15555550188",
+          record: true,
+          maxDurationSecs: 900,
+        },
+        { idempotencyKey: "ctc-1" },
+      );
+
+      expect(result.join).toBeNull();
+      expect(bodyOfCall(fetchMock, 0)).toEqual({
+        to: "+15555550123",
+        connect: { type: "phone", number: "+15555550142" },
+        from: "+15555550188",
+        record: true,
+        maxDurationSecs: 900,
+      });
+      expect(keyOfCall(fetchMock, 0)).toBe("ctc-1");
+    });
+
+    it("should reject a missing 'to' or a bad connect locally", async () => {
+      await expect(
+        client.calls.clickToCall({ to: "", connect: { type: "browser" } }),
+      ).rejects.toThrow(ValidationError);
+      await expect(
+        client.calls.clickToCall({ to: "+15555550123", connect: { type: "sip" } as any }),
+      ).rejects.toThrow(ValidationError);
+      await expect(
+        client.calls.clickToCall({ to: "+15555550123", connect: { type: "phone" } as any }),
+      ).rejects.toThrow(ValidationError);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("should surface human_calls_not_enabled on 404 without retrying", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse(
+          {
+            error: "human_calls_not_enabled",
+            message: "Calls you take yourself over the API aren't enabled for this workspace yet.",
+          },
+          404,
+        ),
+      );
+
+      try {
+        await client.calls.clickToCall({ to: "+15555550123", connect: { type: "browser" } });
+        expect.fail("should have thrown");
+      } catch (error) {
+        expect((error as SendlyError).code).toBe("human_calls_not_enabled");
+        expect((error as SendlyError).statusCode).toBe(404);
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("schedule()", () => {
+    const scheduledCall: HumanCall = {
+      ...mockRingingCall,
+      status: "scheduled",
+      handledBy: "dashboard",
+      agentId: null,
+      agentKind: null,
+      scheduledAt: "2026-12-02T15:00:00.000Z",
+      connect: { type: "phone", number: "+15555550142", answeredAt: null },
+      join: null,
+    };
+
+    it("should schedule a call that rings your phone first", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse(scheduledCall, 201));
+
+      const result = await client.calls.schedule({
+        to: "+15555550123",
+        connect: { type: "phone", number: "+15555550142" },
+        scheduledAt: "2026-12-02T15:00:00Z",
+        remindBySms: true,
+      });
+
+      expect(result.status).toBe("scheduled");
+      expect(result.scheduledAt).toBe("2026-12-02T15:00:00.000Z");
+      expect(urlOfCall(fetchMock, 0).pathname).toBe("/api/v1/calls");
+      expect(fetchMock.mock.calls[0][1].method).toBe("POST");
+      expect(bodyOfCall(fetchMock, 0)).toEqual({
+        to: "+15555550123",
+        connect: { type: "phone", number: "+15555550142" },
+        scheduledAt: "2026-12-02T15:00:00Z",
+        remindBySms: true,
+      });
+      expect(keyOfCall(fetchMock, 0)).toBeTruthy();
+    });
+
+    it("should send only the keys that were given, and a supplied idempotency key", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse(scheduledCall, 201));
+
+      await client.calls.schedule(
+        {
+          to: "+15555550123",
+          connect: { type: "phone", number: "+15555550142", name: "Dana" },
+          scheduledAt: "2026-12-02T15:00:00Z",
+          from: "+15555550188",
+          record: true,
+        },
+        { idempotencyKey: "sched-1" },
+      );
+
+      expect(bodyOfCall(fetchMock, 0)).toEqual({
+        to: "+15555550123",
+        connect: { type: "phone", number: "+15555550142", name: "Dana" },
+        scheduledAt: "2026-12-02T15:00:00Z",
+        from: "+15555550188",
+        record: true,
+      });
+      expect(keyOfCall(fetchMock, 0)).toBe("sched-1");
+    });
+
+    it("should reject a missing to, phone or scheduledAt locally", async () => {
+      await expect(
+        client.calls.schedule({
+          to: "",
+          connect: { type: "phone", number: "+15555550142" },
+          scheduledAt: "2026-12-02T15:00:00Z",
+        }),
+      ).rejects.toThrow(ValidationError);
+      await expect(
+        client.calls.schedule({
+          to: "+15555550123",
+          connect: { type: "browser" } as any,
+          scheduledAt: "2026-12-02T15:00:00Z",
+        }),
+      ).rejects.toThrow(ValidationError);
+      await expect(
+        client.calls.schedule({
+          to: "+15555550123",
+          connect: { type: "phone", number: "+15555550142" },
+          scheduledAt: "",
+        }),
+      ).rejects.toThrow(ValidationError);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("should surface outside_calling_hours on 422", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse(
+          {
+            error: "outside_calling_hours",
+            message: "Calls to this number can only be placed between 8am and 9pm in its local time.",
+          },
+          422,
+        ),
+      );
+
+      try {
+        await noRetryClient.calls.schedule({
+          to: "+15555550123",
+          connect: { type: "phone", number: "+15555550142" },
+          scheduledAt: "2026-12-02T03:00:00Z",
+        });
+        expect.fail("should have thrown");
+      } catch (error) {
+        expect((error as SendlyError).code).toBe("outside_calling_hours");
+      }
+    });
+
+    it("should list scheduled calls by status", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse({ data: [scheduledCall], hasMore: false }, 200));
+
+      await client.calls.list({ status: "scheduled" });
+
+      expect(urlOfCall(fetchMock, 0).searchParams.get("status")).toBe("scheduled");
+    });
+  });
+
+  describe("cancel()", () => {
+    const cancelled: Call = {
+      ...mockRingingCall,
+      status: "cancelled",
+      hangupClass: "schedule_cancelled",
+      scheduledAt: "2026-12-02T15:00:00.000Z",
+    };
+
+    it("should cancel a scheduled call", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse(cancelled, 200));
+
+      const result = await client.calls.cancel(callId);
+
+      expect(result.status).toBe("cancelled");
+      expect(result.hangupClass).toBe("schedule_cancelled");
+      expect(urlOfCall(fetchMock, 0).pathname).toBe(`/api/v1/calls/${callId}/cancel`);
+      expect(fetchMock.mock.calls[0][1].method).toBe("POST");
+      expect(keyOfCall(fetchMock, 0)).toBeTruthy();
+    });
+
+    it("should reject a missing id locally", async () => {
+      await expect(client.calls.cancel("")).rejects.toThrow(ValidationError);
+    });
+
+    it("should surface call_not_scheduled on 409", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse({ error: "call_not_scheduled", message: "This call isn't scheduled, so it can't be cancelled or moved." }, 409),
+      );
+
+      try {
+        await noRetryClient.calls.cancel(callId);
+        expect.fail("should have thrown");
+      } catch (error) {
+        expect((error as SendlyError).code).toBe("call_not_scheduled");
+      }
+    });
+  });
+
+  describe("reschedule()", () => {
+    it("should move a scheduled call with PATCH and only scheduledAt", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse({ ...mockRingingCall, status: "scheduled", scheduledAt: "2026-12-03T16:30:00.000Z" }, 200),
+      );
+
+      const result = await client.calls.reschedule(callId, "2026-12-03T16:30:00Z");
+
+      expect(result.scheduledAt).toBe("2026-12-03T16:30:00.000Z");
+      expect(urlOfCall(fetchMock, 0).pathname).toBe(`/api/v1/calls/${callId}`);
+      expect(fetchMock.mock.calls[0][1].method).toBe("PATCH");
+      expect(bodyOfCall(fetchMock, 0)).toEqual({ scheduledAt: "2026-12-03T16:30:00Z" });
+    });
+
+    it("should reject a missing id or time locally", async () => {
+      await expect(client.calls.reschedule("", "2026-12-03T16:30:00Z")).rejects.toThrow(ValidationError);
+      await expect(client.calls.reschedule(callId, "")).rejects.toThrow(ValidationError);
+    });
+
+    it("should surface call_not_scheduled on 409", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse({ error: "call_not_scheduled", message: "This call isn't scheduled." }, 409));
+
+      try {
+        await noRetryClient.calls.reschedule(callId, "2026-12-03T16:30:00Z");
+        expect.fail("should have thrown");
+      } catch (error) {
+        expect((error as SendlyError).code).toBe("call_not_scheduled");
+      }
+    });
+  });
+
+  describe("joinToken()", () => {
+    it("should ask for a new join token for the call", async () => {
+      const rejoined: HumanCall = {
+        ...mockRingingCall,
+        handledBy: "dashboard",
+        agentId: null,
+        agentKind: null,
+        connect: { type: "browser", number: null, answeredAt: null },
+        join: {
+          token: "join-token-placeholder",
+          url: "wss://voice.example.com",
+          expiresAt: "2026-09-12T14:13:11.000Z",
+        },
+      };
+      fetchMock.mockResolvedValue(mockFetchResponse(rejoined, 200));
+
+      const result = await client.calls.joinToken(callId);
+
+      expect(result.join?.url).toBe("wss://voice.example.com");
+      expect(urlOfCall(fetchMock, 0).pathname).toBe(`/api/v1/calls/${callId}/token`);
+      expect(fetchMock.mock.calls[0][1].method).toBe("POST");
+    });
+
+    it("should reject a missing id locally", async () => {
+      await expect(client.calls.joinToken("")).rejects.toThrow(ValidationError);
+    });
+
+    it("should surface call_not_joinable on 409", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse(
+          {
+            error: "call_not_joinable",
+            message: "Only calls placed with connect type browser can be joined from a browser.",
+          },
+          409,
+        ),
+      );
+
+      try {
+        await noRetryClient.calls.joinToken(callId);
+        expect.fail("should have thrown");
+      } catch (error) {
+        expect((error as SendlyError).code).toBe("call_not_joinable");
+      }
+    });
+  });
+
   describe("transfer()", () => {
     const inbound: Call = {
       ...mockRingingCall,
@@ -922,6 +1256,90 @@ describe("Calls Resource", () => {
         expect((error as SendlyError).code).toBe("call_not_found");
         expect((error as SendlyError).statusCode).toBe(404);
       }
+    });
+  });
+
+  describe("summary()", () => {
+    const notes = {
+      object: "call_summary",
+      callId,
+      status: "ready",
+      summary: "The caller asked to move their cleaning to Friday.",
+      callerIntent: "Reschedule a cleaning.",
+      outcome: "Request taken.",
+      nextSteps: ["Move the booking", "Text the caller"],
+      sentiment: "positive",
+      followUpAt: null,
+      failureReason: null,
+      completedAt: "2026-12-01T15:04:05.000Z",
+    };
+
+    it("should GET the summary path and return the notes", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse(notes));
+
+      const result = await client.calls.summary(callId);
+
+      expect(result.status).toBe("ready");
+      expect(result.nextSteps).toEqual(["Move the booking", "Text the caller"]);
+      expect(urlOfCall(fetchMock, 0).pathname).toBe(
+        `/api/v1/calls/${callId}/summary`,
+      );
+      expect(fetchMock.mock.calls[0][1].method).toBe("GET");
+    });
+
+    it("should percent-encode the id and reject a missing one locally", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse(notes));
+      await client.calls.summary("call/1");
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/v1/calls/call%2F1/summary"),
+        expect.anything(),
+      );
+      await expect(client.calls.summary("")).rejects.toThrow(ValidationError);
+    });
+
+    it("should surface call_summaries_not_enabled on 404", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse(
+          {
+            error: "call_summaries_not_enabled",
+            message: "Call summaries aren't switched on for this workspace yet.",
+          },
+          404,
+        ),
+      );
+
+      try {
+        await client.calls.summary(callId);
+        expect.fail("should have thrown");
+      } catch (error) {
+        expect((error as SendlyError).code).toBe("call_summaries_not_enabled");
+        expect((error as SendlyError).statusCode).toBe(404);
+      }
+    });
+
+    it("should read summary and handover on a fetched call", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse({
+          id: callId,
+          object: "call",
+          summary: notes,
+          handover: {
+            to: "+15125550142",
+            status: "connected",
+            reason: "Caller asked for a person",
+            briefing: "Wants to reschedule",
+            failureReason: null,
+            acceptedBy: "keypad",
+            startedAt: "2026-12-01T15:00:00.000Z",
+            connectedAt: "2026-12-01T15:00:20.000Z",
+          },
+        }),
+      );
+
+      const call = await client.calls.get(callId);
+
+      expect(call.summary?.callerIntent).toBe("Reschedule a cleaning.");
+      expect(call.handover?.acceptedBy).toBe("keypad");
     });
   });
 });

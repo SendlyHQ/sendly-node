@@ -548,4 +548,94 @@ describe("Enterprise resource", () => {
       expect(url.searchParams.get("release_numbers")).toBe("true");
     });
   });
+
+  describe("agents", () => {
+    const onboarding = {
+      id: "onb_0123456789abcdef0123456789abcdef",
+      externalId: "crm-agent-42",
+      status: "running",
+      workspaceId: "org_agent",
+      optInPageUrl: "https://sendly.live/opt-in/ada-insurance-7f3a",
+      tollFreeNumber: "+18885550123",
+      verificationId: "bv_1",
+      verificationStatus: "submitted",
+      invitationId: null,
+      inviteAcceptUrl: null,
+      apiKey: null,
+      steps: [
+        { name: "workspace", status: "completed", startedAt: "2026-12-01T10:00:00.000Z", completedAt: "2026-12-01T10:00:01.000Z", error: null },
+        { name: "verification", status: "failed", startedAt: "2026-12-01T10:00:02.000Z", completedAt: "2026-12-01T10:00:05.000Z", error: { code: "verification_filing_refused", message: "The carrier network did not accept the verification" } },
+      ],
+      error: null,
+      createdAt: "2026-12-01T10:00:00.000Z",
+      updatedAt: "2026-12-01T10:00:05.000Z",
+      completedAt: null,
+    };
+
+    const business = {
+      businessName: "Ada Insurance LLC",
+      website: "https://ada-insurance.example.com",
+      address: { street: "1 Main St", city: "Austin", state: "TX", zip: "78701" },
+      contact: { firstName: "Ada", lastName: "Lovelace", email: "ada@example.com", phone: "+15125550100" },
+      brn: "12-3456789",
+      useCase: "Insurance Services",
+      useCaseSummary: "Policy reminders for clients who opt in.",
+      sampleMessages: "Ada Insurance: your renewal is due Friday. Reply STOP to opt out.",
+    };
+
+    it("posts the agent with the idempotency key and keeps step names as sent", async () => {
+      fetchMock.mockResolvedValue(mockFetchResponse(onboarding, 202));
+
+      const result = await client.enterprise.agents.onboard(
+        {
+          externalId: "crm-agent-42",
+          name: "Ada Lovelace",
+          business,
+          invite: { email: "ada@example.com" },
+          apiKey: { name: "CRM" },
+        },
+        { idempotencyKey: "onboard-crm-agent-42" },
+      );
+
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(new URL(String(url)).pathname).toMatch(/\/v1\/enterprise\/agents$/);
+      expect(init.method).toBe("POST");
+      expect(init.headers["Idempotency-Key"]).toBe("onboard-crm-agent-42");
+      expect(sentBody(fetchMock)).toEqual({
+        externalId: "crm-agent-42",
+        name: "Ada Lovelace",
+        business,
+        invite: { email: "ada@example.com" },
+        apiKey: { name: "CRM" },
+      });
+      expect(result.steps[1].name).toBe("verification");
+      expect(result.steps[1].error?.code).toBe("verification_filing_refused");
+      expect(result.tollFreeNumber).toBe("+18885550123");
+    });
+
+    it("refuses an onboarding without an externalId before calling the API", async () => {
+      await expect(
+        client.enterprise.agents.onboard({ externalId: " ", name: "Ada", business }),
+      ).rejects.toThrow("externalId is required");
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("reads an onboarding by id", async () => {
+      fetchMock.mockResolvedValue(
+        mockFetchResponse({
+          ...onboarding,
+          status: "completed",
+          apiKey: { keyId: "key_1", name: "CRM", keyPrefix: "sk_test_v1_a", type: "test", key: "sk_test_v1_abc" },
+        }),
+      );
+
+      const result = await client.enterprise.agents.get(onboarding.id);
+
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(new URL(String(url)).pathname).toMatch(/\/v1\/enterprise\/agents\/onb_0123456789abcdef0123456789abcdef$/);
+      expect(init.method).toBe("GET");
+      expect(result.apiKey?.key).toBe("sk_test_v1_abc");
+      expect(result.status).toBe("completed");
+    });
+  });
 });

@@ -1810,12 +1810,119 @@ minute at the agent rate throws `InsufficientCreditsError`. The
 `call.started`, `call.completed` and `call.recording.ready` webhooks carry
 the same call as a snake_case object (see [Lifecycle Events](#lifecycle-events)).
 
+### Click-to-call
+
+Place a call that a person takes instead of an AI agent, for a CRM where an
+agent clicks a lead's number. Join it from your own web app, or have Sendly
+ring your phone first and dial the lead once you pick up. The same calling
+hours, do-not-call list, lines and daily minutes apply, `consent` is
+optional, and the call is charged at the phone call rate.
+Ringing your phone first uses two lines, so that call costs twice the rate from the moment the lead answers, and counts as two lines and twice its minutes toward the daily limit.
+It is switched on
+workspace by workspace; until then these methods respond
+`404 human_calls_not_enabled`.
+
+```typescript
+// Join from a browser: hand call.join.token and call.join.url to your calling client
+const call = await sendly.calls.clickToCall({
+  to: '+15125550142',
+  connect: { type: 'browser', name: 'Dana' },
+  metadata: { leadId: 'lead_8812' },
+});
+console.log(call.join?.expiresAt); // ten minutes from now
+
+// If the browser didn't join before the token expired, get a new one
+const { join } = await sendly.calls.joinToken(call.id);
+
+// Or ring your own phone first; the lead rings once you pick up
+const bridged = await sendly.calls.clickToCall({
+  to: '+15125550142',
+  connect: { type: 'phone', number: '+15125550199' },
+});
+console.log(bridged.connect); // { type: 'phone', number: '+15125550199', answeredAt: null }
+```
+
+Refusals: `human_calls_not_enabled` (404), `invalid_request` (400, for
+example `agentId` sent with `connect`), `do_not_call` (409, for `to` or
+`connect.number`), `outside_calling_hours` (422), and on `joinToken`,
+`call_not_joinable` (409) and `call_ended` (409).
+
+### Schedule a call
+
+Have Sendly ring your phone at a time you choose, then dial the lead once you
+pick up. `scheduledAt` is an ISO 8601 time with a time zone, from 2 minutes to
+30 days ahead, and both numbers must be inside calling hours then. The call
+comes back with status `scheduled` and nothing is dialled until that time.
+Then every check runs again (calling hours, do-not-call list, credits, lines
+and daily minutes); one that fails ends the call `failed` or `cancelled` with
+a `hangupClass` naming it, and it is not retried. It is also cancelled if, by
+then, the key that scheduled it was revoked, the person who scheduled it left
+the workspace or lost permission to place calls, or the account was
+suspended. Like any call that rings your phone first, it costs twice the
+phone call rate from the moment the lead answers.
+
+```typescript
+const call = await sendly.calls.schedule({
+  to: '+15125550142',
+  connect: { type: 'phone', number: '+15125550199' },
+  scheduledAt: '2026-12-02T15:00:00Z',
+  remindBySms: true, // text your phone if you don't pick up
+});
+console.log(call.status, call.scheduledAt); // "scheduled", "2026-12-02T15:00:00.000Z"
+
+// Move it while it is still scheduled
+await sendly.calls.reschedule(call.id, '2026-12-03T16:30:00Z');
+
+// Or cancel it: status "cancelled", hangupClass "schedule_cancelled"
+await sendly.calls.cancel(call.id);
+
+// List what's coming up
+const upcoming = await sendly.calls.list({ status: 'scheduled' });
+```
+
+`cancel` and `reschedule` respond `409 call_not_scheduled` once the call has
+rung or ended. The `call.scheduled` and `call.schedule_cancelled` webhooks
+fire when a call is scheduled or moved, and when it is cancelled.
+
 ### Do-not-call list
 
 ```typescript
 await sendly.voice.doNotCall.add({ phoneNumber: '+15125550142', reason: 'Asked by email' });
 const { data } = await sendly.voice.doNotCall.list({ limit: 100 });
 await sendly.voice.doNotCall.remove('+15125550142');
+```
+
+### Call notes and handover to a person (preview)
+
+Call notes: switch call summaries on and Sendly writes notes after each
+answered agent call: a summary, what the caller wanted, the outcome, next
+steps, sentiment and any follow-up time. Writing them costs nothing. The
+`call.summarized` webhook fires when they are ready.
+
+Handover: give an agent a `handover` number and it can put the caller on
+hold, ring a person, brief them, and connect the call once they press 1 or
+say yes. If nobody takes the call, the agent offers a call back or a text.
+A connected handover fires `call.transferred`.
+
+Both are in preview. Until they are switched on for the workspace, the
+summary methods respond `404 call_summaries_not_enabled`, and sending
+`handover` responds `403 handover_not_enabled`.
+
+```typescript
+await sendly.voice.callSummaries.update({ enabled: true });
+
+const notes = await sendly.calls.summary(callId);
+if (notes.status === 'ready') {
+  console.log(notes.summary, notes.callerIntent, notes.nextSteps);
+}
+
+await sendly.voice.agents.update(agentId, {
+  handover: {
+    enabled: true,
+    number: '+15125550142',
+    whenToHandOver: 'The caller wants to cancel or asks about billing',
+  },
+});
 ```
 
 ### Configure voice
@@ -1898,6 +2005,65 @@ couldn't be validated, with a corrected one in `error.response.suggested`
 when found); `voice_attach_failed` (503, try again); `carrier_refused` (503,
 try again, unless the message says the number couldn't be found for emergency
 registration: contact support); and `voice_unavailable` (503).
+
+### Forward a number's calls
+
+Ring another US or Canadian phone, such as your mobile, when someone calls
+one of your numbers. When nobody answers within the ring time, the caller can
+leave a voicemail (recorded and transcribed onto the call) and get a text back
+from the number. Saving turns forwarding on straight away (voice on, mode
+`forward`) and replaces the settings as a whole, so anything you leave out goes
+back to its default: 25 seconds of ringing, the caller's number as caller ID
+where the carrier network allows it, voicemail on with a greeting that names
+your business, and no missed-call text. Removing forwarding puts the number
+back to ringing your team in the dashboard.
+
+The missed-call text goes out from the number only when it can send texts
+(toll-free verification or a 10DLC campaign) and the caller has not opted out;
+it costs normal SMS credits, and your business name is added in front unless
+the text already has it. Each forwarded minute costs the inbound rate plus the
+outbound rate. Reads need `calls:read`; saving and removing need a live key
+with `calls:write`. Call forwarding is switched on workspace by workspace;
+until it is on for yours these calls return 404 `forwarding_not_enabled`. A
+`forwardTo` that is the number itself, another of your Sendly numbers, or not
+a US or Canadian number returns 400 `invalid_forward_to`. Each call to a
+forwarding number carries `forwarding` (`to`, `outcome`, `voicemailTaken`,
+`missedCallText`) and sends the `call.forwarded`, `call.missed` and
+`call.voicemail` webhooks.
+
+```typescript
+const fwd = await sendly.voice.numbers.setForwarding('+15125550123', {
+  forwardTo: '+15125550199',
+  ringTimeoutSecs: 20,
+  missedCallText: { enabled: true },
+});
+console.log(fwd.active, fwd.forwardTo); // true '+15125550199'
+
+const current = await sendly.voice.numbers.getForwarding('+15125550123');
+
+// Stop forwarding; returns the VoiceNumber, ringing the dashboard again
+const number = await sendly.voice.numbers.deleteForwarding('+15125550123');
+console.log(number.voiceMode); // 'ring_dashboard'
+```
+
+## Embed
+
+Show Sendly components (a conversation, an inbox, the verification status) inside your own app. Create a short-lived session on your server for each page view and put a URL from `urls` in an iframe. The token works for one workspace and the listed components until it expires, and never reveals your API key. Needs the `sms:read` and `sms:send` scopes.
+
+```typescript
+const session = await sendly.embed.createSession({
+  components: ['conversation'],
+  contactPhone: '+15555550123',
+  allowedOrigins: ['https://crm.example.com'],
+  expiresInMinutes: 15,
+  theme: { accentColor: '#2563eb', appearance: 'system', radius: 'md' },
+});
+
+// In your page: <iframe src={session.urls.conversation} />
+console.log(session.expiresAt, session.testMode);
+```
+
+Components are `conversation` (needs `contactPhone`), `inbox`, `verification-status` and `call-button` (shown disabled until calling from an embed is available). `allowedOrigins` takes 1 to 5 https origins, scheme and host only. `expiresInMinutes` is 15 by default and 60 at most. `readOnly: true` hides the composer. With an enterprise master key, `workspaceId` targets a workspace the enterprise owns. While embedded components are off for your account, the call throws a `SendlyError` with `statusCode` 404 and `sendlyCode` `embed_not_enabled`.
 
 ## Error Handling
 
@@ -2285,6 +2451,14 @@ Create an API key (a test key unless `type` is `'live'`). The raw `key` is retur
 
 Place a phone call handled by an AI agent. Requires `calls:write`, a live key and a `consent` attestation; returns the call while it rings. Optional `record`, `announceRecording`, `maxDurationSecs` (60-3600) and `silenceTimeoutSecs` (10-300).
 
+#### `clickToCall(request: ClickToCallRequest, options?: IdempotentRequestOptions): Promise<HumanCall>`
+
+Place a call a person takes: `connect: { type: 'browser' }` returns a join token in `join`; `connect: { type: 'phone', number }` rings that phone first, then dials `to`. Optional `from`, `record`, `maxDurationSecs`, `consent` and `metadata`.
+
+#### `joinToken(id: string): Promise<HumanCall>`
+
+Get a new ten-minute join token for a browser call placed with `clickToCall`.
+
 #### `list(options?: ListCallsOptions): Promise<CallListResponse>`
 
 List calls, newest first. Filters: `status`, `direction`, `kind`, `agentId`, `to`, `from`; pagination via `limit` (1-100) and `offset`.
@@ -2300,6 +2474,10 @@ End a call. Ringing becomes `cancelled`, active becomes `completed`; an ended ca
 #### `recording(id: string): Promise<CallRecording>`
 
 Fetch a call's recording status and, when `ready`, a signed `url` valid for five minutes. Agent calls are stereo: the agent on the left channel, the other party on the right.
+
+#### `summary(id: string): Promise<CallSummary>`
+
+Fetch a call's AI notes (preview). `status` is `none`, `pending`, `ready`, `failed` or `skipped`; the text fields are set only when `ready`.
 
 ### `sendly.voice`
 
@@ -2318,6 +2496,18 @@ Change `voiceEnabled`, `voiceMode` (`none`, `ring_dashboard` or `agent`) and `ag
 #### `numbers.registerEmergencyAddress(number: string, request: RegisterEmergencyAddressRequest, options?: IdempotentRequestOptions): Promise<VoiceNumber>`
 
 Register the number's emergency address (`street`, `unit`, `city`, `state`, `zip`, `country` defaulting to `US`). Required before a US or Canadian number places calls; $1.50 a month.
+
+#### `numbers.getForwarding(number: string): Promise<VoiceForwarding>`
+
+Where the number forwards its calls: `forwardTo`, `ringTimeoutSecs`, `callerId`, `voicemail`, `missedCallText` and `active`. Requires `calls:read`.
+
+#### `numbers.setForwarding(number: string, request: SetVoiceForwardingRequest, options?: IdempotentRequestOptions): Promise<VoiceForwarding>`
+
+Forward the number's calls to `forwardTo` (US or Canada), with optional `ringTimeoutSecs` (10-60, default 25), `callerId` (`caller` or `number`), `voicemail` and `missedCallText`. Saving turns forwarding on and replaces the settings as a whole. Requires `calls:write` and a live key.
+
+#### `numbers.deleteForwarding(number: string, options?: IdempotentRequestOptions): Promise<VoiceNumber>`
+
+Stop forwarding and remove the settings; the number rings the dashboard again. Requires `calls:write` and a live key.
 
 #### `agents.list(): Promise<VoiceAgentListResponse>`
 
@@ -2354,6 +2544,14 @@ Add a number so no outbound call from the workspace reaches it. Adding a listed 
 #### `doNotCall.remove(phoneNumber: string, options?: IdempotentRequestOptions): Promise<RemovedVoiceDoNotCallEntry>`
 
 Remove a number from the list.
+
+#### `callSummaries.get(): Promise<VoiceCallSummarySettings>`
+
+Read whether AI notes are written after each answered call (preview).
+
+#### `callSummaries.update(request: { enabled: boolean }, options?: IdempotentRequestOptions): Promise<VoiceCallSummarySettings>`
+
+Switch call notes on or off. Needs a live key and a role that can change settings.
 
 ## Enterprise
 
@@ -2400,6 +2598,49 @@ Three provisioning modes:
 | **Inherit** | `sourceWorkspaceId` | Shares toll-free number from verified workspace |
 | **Inherit + New Number** | `sourceWorkspaceId` + `inheritWithNewNumber: true` | Copies business info, purchases new number |
 | **Fresh** | `verification: { ... }` | Full business details, new number + carrier approval |
+
+### Add an agent (preview)
+
+`sendly.enterprise.agents.onboard()` adds an agent in one request: their workspace, a hosted opt-in page, a
+toll-free number, the toll-free verification, and optionally an invitation and
+an API key. It runs in the background; read progress with `get()`. Your account
+needs the feature turned on; until then both calls answer 403
+`feature_disabled`.
+
+Leave out `tollFreeNumber` and a toll-free number is bought, which costs money. Pass the
+number already on the workspace's verification to reuse it.
+
+```typescript
+const onboarding = await sendly.enterprise.agents.onboard(
+  {
+    externalId: "crm-agent-42",
+    name: "Ada Lovelace Insurance",
+    business: {
+      businessName: "Ada Lovelace Insurance LLC",
+      website: "https://adainsurance.example",
+      address: { street: "1 Main St", city: "Austin", state: "TX", zip: "78701" },
+      contact: { firstName: "Ada", lastName: "Lovelace", email: "ada@adainsurance.example", phone: "+15125550100" },
+      brn: "12-3456789",
+      useCase: "Insurance Services",
+      useCaseSummary: "Policy reminders and quotes for customers who opted in.",
+      sampleMessages: "Hi Ada, your policy renews on 1 Jan. Reply STOP to opt out.",
+    },
+    invite: { email: "ada@adainsurance.example", role: "admin" },
+    apiKey: { name: "CRM key", type: "live" },
+  },
+  { idempotencyKey: "onboard-crm-agent-42" },
+);
+
+const status = await sendly.enterprise.agents.get(onboarding.id);
+for (const step of status.steps) console.log(step.name, step.status, step.error?.code ?? "");
+if (status.apiKey?.key) console.log("Store this now, it is shown once:", status.apiKey.key);
+```
+
+The same external id always returns the same onboarding; sent again after a
+failure, it restarts from the failed step. The steps are `workspace`,
+`opt_in_page`, `phone_number`, `verification`, `invitation` and `api_key`. The
+key's secret appears once, on the first read after the `api_key` step
+completes.
 
 ### Workspace Management
 
