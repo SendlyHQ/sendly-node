@@ -2522,9 +2522,18 @@ export interface ApiErrorResponse {
   /**
    * The daily limit that was reached (daily_link_limit_reached), or which
    * calling cap was hit: `workspace`, `enterprise` or `platform` for
-   * lines_busy, `workspace` or `platform` for daily_call_limit
+   * lines_busy; `workspace`, `platform` or `from_number` for
+   * daily_call_limit; `calls_per_second` or `concurrent_dials` for a
+   * rate_limit_exceeded from the workspace's calling guardrails
    */
-  limit?: number | "workspace" | "enterprise" | "platform";
+  limit?:
+    | number
+    | "workspace"
+    | "enterprise"
+    | "platform"
+    | "from_number"
+    | "calls_per_second"
+    | "concurrent_dials";
 
   /**
    * Why a destination was refused (link_destination_not_allowed):

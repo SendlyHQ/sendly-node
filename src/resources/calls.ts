@@ -748,7 +748,8 @@ export class CallsResource {
    * @throws {SendlyError} `from_number_required` (400) when the workspace has several voice-enabled numbers and `from` is missing
    * @throws {SendlyError} `e911_required` (428) when the number has no emergency address
    * @throws {InsufficientCreditsError} When the balance is below one minute at the agent rate
-   * @throws {SendlyError} `lines_busy` (409) / `daily_call_limit` (429), with `limit` naming the cap that was hit
+   * @throws {SendlyError} `lines_busy` (409) / `daily_call_limit` (429), with `limit` naming the cap that was hit; `from_number` when the `from` number has placed its calls for today, with `retryAt`
+   * @throws {RateLimitError} `rate_limit_exceeded` (429) with `limit` `calls_per_second` or `concurrent_dials` when the workspace's calling guardrails hold the call back; retried automatically after `retryAfter`
    */
   async create(
     request: CreateCallRequest,
@@ -825,10 +826,11 @@ export class CallsResource {
    * @throws {ValidationError} If `to` or `connect` is missing, or `connect.type` is not `browser` or `phone`
    * @throws {SendlyError} `human_calls_not_enabled` (404) when click-to-call isn't switched on for the workspace
    * @throws {SendlyError} `do_not_call` (409) when `to` or `connect.number` is on the do-not-call list
-   * @throws {SendlyError} `outside_calling_hours` (422) before 8am or after 9pm at the recipient's local time; `retryAt` says when calls open
+   * @throws {SendlyError} `outside_calling_hours` (422) before 8am or after 9pm at the recipient's local time, or outside the recipient state's stricter hours when calling guardrails are on; `retryAt` says when calls open
    * @throws {SendlyError} `e911_required` (428) when the `from` number has no emergency address
    * @throws {InsufficientCreditsError} When the balance is below one minute at the call rate
-   * @throws {SendlyError} `lines_busy` (409) / `daily_call_limit` (429), with `limit` naming the cap that was hit
+   * @throws {SendlyError} `lines_busy` (409) / `daily_call_limit` (429), with `limit` naming the cap that was hit; `from_number` when the `from` number has placed its calls for today, with `retryAt`
+   * @throws {RateLimitError} `rate_limit_exceeded` (429) with `limit` `calls_per_second` or `concurrent_dials` when the workspace's calling guardrails hold the call back; retried automatically after `retryAfter`
    */
   async clickToCall(
     request: ClickToCallRequest,
